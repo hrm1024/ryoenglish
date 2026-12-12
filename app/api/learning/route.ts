@@ -1,0 +1,180 @@
+import type { NextRequest } from "next/server";
+import { z } from "zod";
+import { parseRanges, todayJst, type Entry } from "../../../lib/quiz";
+import { createStudyState, type StudySource, type StudyWord } from "../../../lib/study";
+import { failure, identity, json, RequestError, sameOrigin } from "../../../lib/supabase";
+
+const uuid = z.uuid();
+const sourceSchema = z.enum(["today", "range", "weak", "unlearned"]);
+const sizeSchema = z.union([z.literal(5), z.literal(10), z.literal(15), z.literal(20)]);
+const postSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("start"), mode: z.enum(["memorize", "weak"]), source: sourceSchema, range: z.string().max(2000).default(""), batchSize: sizeSchema }),
+  z.object({ action: z.literal("save"), id: uuid, revision: z.number().int().min(0), state: z.record(z.string(), z.unknown()) }),
+]);
+
+type Viewer = Awaited<ReturnType<typeof identity>>;
+
+async function allEntries(viewer: Viewer) {
+  const { data, error } = await viewer.db.from("entries").select("*").order("number").limit(2020);
+  if (error) throw new RequestError("単語データを読み込めませんでした。", 503);
+  return data as Entry[];
+}
+
+function collectWeakNumbers(attempts: Array<{ status: string; questions: Entry[]; marks: Record<string, string> }>, sessions: Array<{ miss_counts: Record<string, number> }>) {
+  const weak = new Set<number>();
+  for (const attempt of attempts) {
+    if (attempt.status === "invalid") continue;
+    for (const question of attempt.questions ?? []) {
+      if (attempt.marks?.[question.number] === "wrong") weak.add(Number(question.number));
+    }
+  }
+  for (const session of sessions) {
+    for (const [number, count] of Object.entries(session.miss_counts ?? {})) {
+      if (Number(count) > 0) weak.add(Number(number));
+    }
+  }
+  return [...weak].sort((a, b) => a - b);
+}
+
+async function histories(viewer: Viewer) {
+  const [attemptResult, sessionResult] = await Promise.all([
+    viewer.db.from("attempts").select("status,questions,marks").eq("learner", viewer.id).limit(1000),
+    viewer.db.from("learning_sessions").select("miss_counts,covered_numbers").eq("learner", viewer.id).limit(1000),
+  ]);
+  if (attemptResult.error || sessionResult.error) throw new RequestError("学習履歴を読み込めませんでした。", 503);
+  return {
+    attempts: attemptResult.data as Array<{ status: string; questions: Entry[]; marks: Record<string, string> }>,
+    sessions: sessionResult.data as Array<{ miss_counts: Record<string, number>; covered_numbers: number[] }>,
+  };
+}
+
+async function resolveScope(viewer: Viewer, source: StudySource, range: string) {
+  let requested: number[];
+  let sourceLabel: string;
+  if (source === "today") {
+    const { data, error } = await viewer.db.from("assignments").select("numbers,date,withdrawn").eq("date", todayJst()).maybeSingle();
+    if (error) throw new RequestError("今日の学習範囲を読み込めませんでした。", 503);
+    if (!data || data.withdrawn) throw new RequestError("今日の学習範囲は設定されていません。管理者に範囲設定を依頼してください。", 404);
+    requested = data.numbers as number[];
+    sourceLabel = `今日の範囲 ${todayJst()}`;
+  } else if (source === "range") {
+    try { requested = parseRanges(range); } catch (error) { throw new RequestError((error as Error).message); }
+    sourceLabel = range.trim();
+  } else if (source === "weak") {
+    const history = await histories(viewer);
+    requested = collectWeakNumbers(history.attempts, history.sessions);
+    sourceLabel = "苦手単語";
+  } else {
+    const [entries, history] = await Promise.all([allEntries(viewer), histories(viewer)]);
+    const covered = new Set(history.sessions.flatMap((session) => session.covered_numbers ?? []));
+    requested = entries.map((entry) => entry.number).filter((number) => !covered.has(number));
+    sourceLabel = "未学習単語";
+  }
+  const entries = await allEntries(viewer);
+  const byNumber = new Map(entries.map((entry) => [entry.number, entry]));
+  const missing = requested.filter((number) => !byNumber.has(number));
+  const words = requested.filter((number) => byNumber.has(number)).map((number) => byNumber.get(number)!)
+    .sort((a, b) => a.number - b.number)
+    .map(({ number, page, word, kana, ipa, part_of_speech, answers, example, target, example_translation, explanation, study_explanation, memory_hint }) => ({
+      number, page, word, kana, ipa, part_of_speech, answers, example, target,
+      example_translation, explanation, study_explanation, memory_hint,
+    } satisfies StudyWord));
+  return { requested, missing, words, sourceLabel };
+}
+
+function makeDistractors(words: StudyWord[], pool: Entry[]) {
+  const allMeanings = [...new Set(pool.flatMap((entry) => entry.answers).map((value) => value.trim()).filter(Boolean))];
+  return Object.fromEntries(words.map((word) => {
+    const excluded = new Set(word.answers.map((answer) => answer.trim()));
+    const options = allMeanings.filter((meaning) => !excluded.has(meaning));
+    if (options.length < 3) throw new RequestError(`「${word.word}」の4択候補が不足しています。`, 409);
+    for (let index = options.length - 1; index > 0; index--) {
+      const target = Math.floor(Math.random() * (index + 1));
+      [options[index], options[target]] = [options[target], options[index]];
+    }
+    return [String(word.number), options.slice(0, 12)];
+  }));
+}
+
+function requireLearner(role: string) {
+  if (role !== "learner") throw new RequestError("学習者アカウントでログインしてください。", 403);
+}
+
+export async function GET(request: NextRequest) {
+  try {
+    const viewer = await identity();
+    requireLearner(viewer.role);
+    const sessionId = request.nextUrl.searchParams.get("id");
+    if (sessionId) {
+      if (!uuid.safeParse(sessionId).success) throw new RequestError("セッション番号が正しくありません。", 400);
+      const { data, error } = await viewer.db.from("learning_sessions").select("*").eq("id", sessionId).eq("learner", viewer.id).maybeSingle();
+      if (error) throw new RequestError("学習状態を読み込めませんでした。", 503);
+      if (!data) throw new RequestError("学習セッションが見つかりません。", 404);
+      return json(data);
+    }
+    if (request.nextUrl.searchParams.has("sessions")) {
+      const { data, error } = await viewer.db.from("learning_sessions").select("id,mode,source,scope_numbers,batch_size,status,revision,started_at,updated_at")
+        .eq("learner", viewer.id).order("updated_at", { ascending: false }).limit(20);
+      if (error) throw new RequestError("再開可能な学習を読み込めませんでした。", 503);
+      return json({ sessions: data });
+    }
+    const source = sourceSchema.safeParse(request.nextUrl.searchParams.get("source") ?? "today");
+    if (!source.success) throw new RequestError("学習範囲を選び直してください。", 400);
+    const resolved = await resolveScope(viewer, source.data, request.nextUrl.searchParams.get("range") ?? "");
+    return json({ ...resolved, ...({ today: todayJst() }) });
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    sameOrigin(request);
+    const viewer = await identity();
+    requireLearner(viewer.role);
+    const raw = await request.text();
+    if (raw.length > 5_000_000) throw new RequestError("保存データが大きすぎます。", 413);
+    let decoded: unknown;
+    try { decoded = JSON.parse(raw); } catch { throw new RequestError("JSON形式を確認してください。", 400); }
+    const parsed = postSchema.safeParse(decoded);
+    if (!parsed.success) throw new RequestError("入力内容を確認してください。", 400);
+    const input = parsed.data;
+
+    if (input.action === "start") {
+      if (input.mode === "weak" && input.source !== "weak") throw new RequestError("苦手復習の対象を確認してください。", 400);
+      const resolved = await resolveScope(viewer, input.source, input.range);
+      if (!resolved.words.length) throw new RequestError("対象の単語がありません。", 404);
+      if (resolved.missing.length) throw new RequestError(`未登録の番号があります: ${resolved.missing.join(", ")}`, 409);
+      const pool = await allEntries(viewer);
+      const state = createStudyState({
+        mode: input.mode, source: input.source, sourceLabel: resolved.sourceLabel,
+        batchSize: input.batchSize, words: resolved.words, distractors: makeDistractors(resolved.words, pool),
+      });
+      const { data, error } = await viewer.db.from("learning_sessions").insert({
+        learner: viewer.id, mode: input.mode, source: input.source,
+        scope_numbers: state.words.map((word) => word.number), batch_size: input.batchSize,
+        status: "active", state, covered_numbers: [], miss_counts: {},
+      }).select("id,revision,state").single();
+      if (error) throw new RequestError("学習セッションを開始できませんでした。DB移行を確認してください。", 503);
+      return json(data, 201);
+    }
+
+    const state = input.state;
+    if (JSON.stringify(state).length > 4_900_000) throw new RequestError("学習状態が大きすぎます。", 413);
+    const coveredNumbers = z.array(z.number().int().min(1).max(2020)).max(2020).safeParse(state.coveredNumbers);
+    const missCounts = z.record(z.string().regex(/^\d{1,4}$/), z.number().int().min(0).max(100_000)).safeParse(state.wrongCounts);
+    const complete = state.stage === "complete";
+    if (!coveredNumbers.success || !missCounts.success || typeof complete !== "boolean") {
+      throw new RequestError("学習状態が正しくありません。", 400);
+    }
+    const { data, error } = await viewer.db.rpc("save_learning_session", {
+      p_id: input.id, p_learner: viewer.id, p_revision: input.revision,
+      p_state: state, p_covered: coveredNumbers.data, p_misses: missCounts.data, p_complete: complete,
+    }).maybeSingle();
+    if (error) throw new RequestError("学習状態を保存できませんでした。", 503);
+    if (!data) throw new RequestError("別の画面で学習状態が更新されました。最新状態を読み直してください。", 409);
+    return json(data);
+  } catch (error) {
+    return failure(error);
+  }
+}

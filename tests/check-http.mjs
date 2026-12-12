@@ -37,6 +37,7 @@ await login("admin");
 assert.equal((await quiz({ action: "import", entries: data, source: "sample" })).imported, 4);
 assert.deepEqual((await quiz({ action: "assignment", date, range: "101-104" })).missing, []);
 assert.deepEqual((await quiz({ action: "assignment", date: tomorrow, range: "101-104" })).missing, []);
+await request("/api/learning?source=today", undefined, 403);
 const { assignments } = await quiz();
 const assignment = assignments.find((item) => item.date === date).id;
 const futureAssignment = assignments.find((item) => item.date === tomorrow).id;
@@ -51,6 +52,18 @@ assert.equal(study.entries.length, 4);
 assert.deepEqual(study.entries.map((entry) => entry.number), [101, 102, 103, 104]);
 assert.ok(study.entries.every((entry) => Array.isArray(entry.answers) && !("example" in entry) && !("target" in entry)));
 assert.equal((await request(`/api/study?assignment=${futureAssignment}`)).entries.length, 4);
+const preview = await request("/api/learning?source=today");
+assert.deepEqual(preview.words.map((entry) => entry.number), [101, 102, 103, 104]);
+assert.deepEqual(preview.missing, []);
+const learning = await request("/api/learning", { action: "start", mode: "memorize", source: "today", range: "", batchSize: 5 }, 201);
+assert.equal(learning.state.stage, "learn");
+assert.equal(learning.state.batches.length, 1);
+const savedLearning = await request("/api/learning", {
+  action: "save", id: learning.id, revision: learning.revision,
+  state: { ...learning.state, stage: "complete", coveredNumbers: [101], wrongCounts: { 101: 1 } },
+});
+assert.equal(savedLearning.status, "complete");
+assert.equal(savedLearning.revision, 1);
 const device = randomUUID();
 const practice = await quiz({ action: "start", assignment, practice: true, device });
 assert.ok(practice.questions.every((question) => question.options.length === 4 && !question.expected));

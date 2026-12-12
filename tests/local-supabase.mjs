@@ -40,12 +40,13 @@ function token(user) {
   return `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ sub: user.id, exp: expiration })}.localfixture`;
 }
 
-const tables = new Set(["app_users", "entries", "assignments", "attempts"]);
-const keys = new Set(["id", "role", "number", "date", "learner", "status", "practice", "assignment", "withdrawn", "started_at", "attempt_number"]);
+const tables = new Set(["app_users", "entries", "assignments", "attempts", "learning_sessions"]);
+const keys = new Set(["id", "role", "number", "date", "learner", "status", "practice", "assignment", "withdrawn", "started_at", "attempt_number", "mode", "source", "batch_size", "updated_at"]);
 const fields = {
-  entries: ["number", "word", "kana", "answers", "aliases", "example", "target", "explanation", "source"],
+  entries: ["number", "word", "page", "kana", "ipa", "part_of_speech", "answers", "aliases", "example", "target", "explanation", "example_translation", "study_explanation", "memory_hint", "source"],
   assignments: ["date", "numbers", "withdrawn"],
   attempts: ["learner", "assignment", "practice", "status", "attempt_number", "questions", "deadline", "device", "events"],
+  learning_sessions: ["learner", "mode", "source", "scope_numbers", "batch_size", "status", "state", "covered_numbers", "miss_counts"],
 };
 
 const api = createServer(async (req, res) => {
@@ -79,6 +80,14 @@ const api = createServer(async (req, res) => {
       const input = await body(req);
       const result = await db.query("select * from public.update_attempt($1,$2,$3,$4)",
         [input.p_id, input.p_revision, input.p_patch, input.p_before_deadline]);
+      return reply(res, 200, object ? result.rows[0] ?? null : result.rows);
+    }
+    if (name === "save_learning_session") {
+      const input = await body(req);
+      const result = await db.query("select * from public.save_learning_session($1,$2,$3,$4,$5,$6,$7)", [
+        input.p_id, input.p_learner, input.p_revision, input.p_state,
+        input.p_covered, input.p_misses, input.p_complete,
+      ]);
       return reply(res, 200, object ? result.rows[0] ?? null : result.rows);
     }
     if (!tables.has(name)) return reply(res, 404, {});
@@ -116,6 +125,7 @@ const api = createServer(async (req, res) => {
     const output = apiRows(name, result.rows);
     return reply(res, 200, object ? output[0] ?? null : output, { "Content-Range": `0-${Math.max(0, output.length - 1)}/${output.length}` });
   } catch (error) {
+    console.error(error);
     reply(res, 400, { code: error.code ?? "fixture", message: error.message });
   }
 });

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { minutesFor, todayJst, type Assignment, type Mark, type Role } from "../lib/quiz";
+import type { StudyMode } from "../lib/study";
 import { StudyTrainer } from "./study-trainer";
 
 type Summary = {
@@ -111,7 +112,7 @@ export function Workspace() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [confirm, setConfirm] = useState<Assignment | null>(null);
-  const [studyAssignment, setStudyAssignment] = useState<Assignment | null>(null);
+  const [studyMode, setStudyMode] = useState<StudyMode | null>(null);
   const [completeSet, setCompleteSet] = useState(false);
   const [today, setToday] = useState("2026-12-12");
   const stream = useRef<MediaStream | null>(null);
@@ -152,7 +153,7 @@ export function Workspace() {
     draftRef.current = {};
     setDrafts({});
     setConfirm(null);
-    setStudyAssignment(null);
+    setStudyMode(null);
     setCompleteSet(false);
     setAttempt(null);
     setOverview(null);
@@ -532,8 +533,8 @@ export function Workspace() {
       </form>
     </section></>}
 
-    {role === "learner" && !attempt && studyAssignment
-      ? <StudyTrainer key={studyAssignment.id} assignment={studyAssignment} onClose={() => setStudyAssignment(null)} />
+    {role === "learner" && !attempt && studyMode
+      ? <StudyTrainer key={studyMode} mode={studyMode} onClose={() => setStudyMode(null)} />
       : role && !attempt && <>
       <Countdown />
       {role === "admin" && <div className="grid">
@@ -550,6 +551,10 @@ export function Workspace() {
           <button disabled={busy}>予定を保存</button>
         </form></section>
       </div>}
+      {role === "learner" && <section className="card"><h2>学習モード</h2><p>目的に合わせてトレーニングを選べます。暗記トレーニングは受験履歴と分けて保存します。</p><div className="row">
+        <button disabled={busy} onClick={() => setStudyMode("memorize")}>単語を覚える</button>
+        <button className="secondary" disabled={busy} onClick={() => setStudyMode("weak")}>苦手を克服する</button>
+      </div></section>}
       <section className="card"><h2>{role === "learner" ? "テスト予定・学習範囲" : "テスト予定"}</h2>
         {(role === "admin" ? overview?.assignments ?? [] : available).map((assignment) =>
           <div className="schedule" key={assignment.id}>
@@ -558,9 +563,8 @@ export function Workspace() {
               <p>{assignment.numbers.length}語 · 記述 {minutesFor(assignment.numbers.length)}分</p></div>
             {assignment.date > today && role === "learner" && <p className="muted">本番テストは{assignment.date}から受験できます。暗記トレーニングは今日から使えます。</p>}
             {role === "learner" && <div className="row">
-              <button className="secondary" disabled={busy} onClick={() => setStudyAssignment(assignment)}>単語トレーニング（暗記）</button>
-              <button disabled={busy || assignment.date > today} onClick={() => void begin(assignment, true)}>単語トレーニング（４択問題のみ）</button>
-              <button className="secondary" disabled={busy || assignment.date > today} onClick={() => setConfirm(assignment)}>記述式テスト</button>
+              <button disabled={busy || assignment.date > today} onClick={() => void begin(assignment, true)}>覚えたか確認する（4択）</button>
+              <button className="secondary" disabled={busy || assignment.date > today} onClick={() => setConfirm(assignment)}>本番記述式テスト</button>
             </div>}
           </div>)}
         {(role === "learner" ? !available.length : !overview?.assignments.length) && <p className="muted">受験できる予定はまだありません。</p>}
