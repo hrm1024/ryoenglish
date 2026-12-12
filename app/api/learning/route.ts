@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { parseRanges, todayJst, type Entry } from "../../../lib/quiz";
 import { createStudyState, type StudySource, type StudyWord } from "../../../lib/study";
+import { collectWeakNumbers } from "../../../lib/weak-words";
 import { failure, identity, json, RequestError, sameOrigin } from "../../../lib/supabase";
 
 const uuid = z.uuid();
@@ -20,31 +21,17 @@ async function allEntries(viewer: Viewer) {
   return data as Entry[];
 }
 
-function collectWeakNumbers(attempts: Array<{ status: string; questions: Entry[]; marks: Record<string, string> }>, sessions: Array<{ miss_counts: Record<string, number> }>) {
-  const weak = new Set<number>();
-  for (const attempt of attempts) {
-    if (attempt.status === "invalid") continue;
-    for (const question of attempt.questions ?? []) {
-      if (attempt.marks?.[question.number] === "wrong") weak.add(Number(question.number));
-    }
-  }
-  for (const session of sessions) {
-    for (const [number, count] of Object.entries(session.miss_counts ?? {})) {
-      if (Number(count) > 0) weak.add(Number(number));
-    }
-  }
-  return [...weak].sort((a, b) => a - b);
-}
-
 async function histories(viewer: Viewer) {
-  const [attemptResult, sessionResult] = await Promise.all([
-    viewer.db.from("attempts").select("status,questions,marks").eq("learner", viewer.id).limit(1000),
+  const [attemptResult, sessionResult, seedResult] = await Promise.all([
+    viewer.db.from("attempts").select("status,questions,answers,marks").eq("learner", viewer.id).limit(1000),
     viewer.db.from("learning_sessions").select("miss_counts,covered_numbers").eq("learner", viewer.id).limit(1000),
+    viewer.db.from("weak_word_seeds").select("number").eq("learner", viewer.id),
   ]);
-  if (attemptResult.error || sessionResult.error) throw new RequestError("学習履歴を読み込めませんでした。", 503);
+  if (attemptResult.error || sessionResult.error || seedResult.error) throw new RequestError("学習履歴を読み込めませんでした。", 503);
   return {
-    attempts: attemptResult.data as Array<{ status: string; questions: Entry[]; marks: Record<string, string> }>,
+    attempts: attemptResult.data as Array<{ status: string; questions: Entry[]; answers: Record<string, string>; marks: Record<string, string> }>,
     sessions: sessionResult.data as Array<{ miss_counts: Record<string, number>; covered_numbers: number[] }>,
+    seededNumbers: (seedResult.data ?? []).map((row) => row.number as number),
   };
 }
 
@@ -62,7 +49,7 @@ async function resolveScope(viewer: Viewer, source: StudySource, range: string) 
     sourceLabel = range.trim();
   } else if (source === "weak") {
     const history = await histories(viewer);
-    requested = collectWeakNumbers(history.attempts, history.sessions);
+    requested = collectWeakNumbers(history.attempts, history.sessions, history.seededNumbers);
     sourceLabel = "苦手単語";
   } else {
     const [entries, history] = await Promise.all([allEntries(viewer), histories(viewer)]);

@@ -288,7 +288,8 @@ export async function POST(request: NextRequest) {
     if (input.action === "submit") {
       if (attempt.practice) throw new RequestError("4択確認テストは全問の回答後に完了します。", 409);
       const marks = Object.fromEntries(attempt.questions.flatMap((question) => {
-        const mark = attempt.marks[question.number] ?? exactMark(question, attempt.answers[question.number] ?? "");
+        const answer = attempt.answers[question.number] ?? "";
+        const mark = attempt.marks[question.number] ?? (answer.trim() ? exactMark(question, answer) : undefined);
         return mark ? [[question.number, mark]] : [];
       }));
       return json(detail(await update(viewer, attempt, {

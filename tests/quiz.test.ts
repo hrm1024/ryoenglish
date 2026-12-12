@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { exactMark, makeQuestions, minutesFor, parseRanges, tally, todayJst, type Entry } from "../lib/quiz";
+import { collectWeakNumbers } from "../lib/weak-words";
 
 const word = (number: number, answers: string[], aliases: string[] = []): Entry => ({
   number, answers, aliases, word: `word${number}`, kana: "", example: "", target: "",
@@ -33,6 +34,14 @@ test("4択で登録済みの意味が重複しない", () => {
   const [question] = makeQuestions([target], all, true);
   assert.deepEqual(new Set(question.options), new Set(["買う", "売る", "貸す", "読む"]));
   assert.throws(() => makeQuestions([target], all.slice(0, 3), true));
+});
+
+test("苦手単語には回答済みの誤答とシート登録語だけを含め、未回答と無効受験は除外する", () => {
+  const numbers = collectWeakNumbers([
+    { status: "final", questions: [{ number: 1 }, { number: 2 }, { number: 3 }], answers: { 1: "誤答", 3: "正答" }, marks: { 1: "wrong", 2: "wrong", 3: "correct" } },
+    { status: "invalid", questions: [{ number: 4 }], answers: { 4: "誤答" }, marks: { 4: "wrong" } },
+  ], [{ miss_counts: { "5": 2, "6": 0 } }], [7]);
+  assert.deepEqual(numbers, [1, 5, 7]);
 });
 
 test("150問で105点が合格、△は加点、保留があれば合否確定前", () => {

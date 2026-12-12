@@ -30,6 +30,17 @@ alter table public.entries add column if not exists contextual_meaning text not 
 alter table public.entries add column if not exists study_explanation text not null default '';
 alter table public.entries add column if not exists memory_hint text not null default '';
 
+create table if not exists public.weak_word_seeds (
+  learner uuid not null references public.app_users(id) on delete cascade,
+  number integer not null references public.entries(number) on delete cascade,
+  source text not null default 'spreadsheet',
+  added_at timestamptz not null default clock_timestamp(),
+  primary key (learner, number)
+);
+alter table public.weak_word_seeds enable row level security;
+revoke all on public.weak_word_seeds from anon, authenticated;
+grant select, insert, delete on public.weak_word_seeds to service_role;
+
 create table if not exists public.assignments (
   id uuid primary key default gen_random_uuid(),
   date date not null unique,
