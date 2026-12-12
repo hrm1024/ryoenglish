@@ -672,19 +672,14 @@ export function Workspace() {
         <form onSubmit={grade}>
           <div className="results">{attempt.questions.map((question) => <div className="result" key={question.index}>
             <div><strong>#{question.number}　{question.word}</strong> <span className="muted">{question.kana}</span>{question.page && <span className="muted"> · p.{question.page}</span>}
-              {attempt.status === "review" && !question.mark && role !== "admin" ? <div className="answer-comparison">
-                <p><strong>回答</strong>{question.answer || "未回答"}</p>
-                <p><strong>正答</strong>{question.expected?.join("、") || "登録なし"}</p>
-              </div> : <>
-                <p>回答 {question.answer || "未回答"}</p>
-                {(question.mark || role === "admin") && <p>正答 {question.expected?.join("、")}</p>}
-              </>}
+              <p>回答 {question.answer || "未回答"}</p>
+              {(question.mark || role === "admin" || attempt.status === "review") && <p>正答 {question.expected?.join("、") || "登録なし"}</p>}
               {question.explanation && (question.mark || role === "admin") && <p className="muted">{question.explanation}</p>}
             </div>
             {role === "admin" && attempt.status !== "invalid" ? <label>判定<select name={String(question.number)} defaultValue={question.mark ?? ""}>
               <option value="">判定保留</option><option value="correct">○ 正解</option><option value="partial">△ 要復習</option><option value="wrong">× 不正解</option>
-            </select></label> : <p className={question.mark ?? "pending-grade"}>{question.mark ? markLabels[question.mark]
-              : "管理者が採点中です。結果の確定までお待ちください。"}</p>}
+            </select></label> : <p className={question.mark ?? "muted"}>{question.mark ? markLabels[question.mark]
+              : "判定保留中。手動採点されるまでお待ちください。"}</p>}
           </div>)}</div>
           {role === "admin" && attempt.status !== "invalid" && <button disabled={busy}>採点を保存</button>}
         </form>
