@@ -11,7 +11,7 @@ type Summary = {
   invalid_reason: string | null; started_at: string;
 };
 type Item = {
-  index: number; word: string; kana: string; example: string; target: string;
+  index: number; word: string; kana: string; page?: number | null; example: string; target: string;
   options?: string[]; number?: number; expected?: string[]; explanation?: string;
   answer: string; mark?: Mark;
 };
@@ -509,7 +509,7 @@ export function Workspace() {
       {role === "admin" && <div className="grid">
         <section className="card"><h2>単語データの一括登録</h2><p className="muted">登録済み {overview?.count ?? "…"}語</p>
           <form onSubmit={importEntries}>
-            <label>データの出典<select name="source"><option value="sample">自作サンプル</option><option value="permitted">利用条件を確認済みの教材</option></select></label>
+            <label>データの出典<select name="source"><option value="permitted">単語帳データ</option></select></label>
             <label>単語データ（JSON）<input name="file" type="file" accept=".json,application/json" required /></label>
             <button disabled={busy}>一括登録</button>
           </form></section>
@@ -622,7 +622,7 @@ export function Workspace() {
         <p>○ {attempt.correct}　△ {attempt.partial}　× {attempt.wrong}</p>
         <form onSubmit={grade}>
           <div className="results">{attempt.questions.map((question) => <div className="result" key={question.index}>
-            <div><strong>#{question.number}　{question.word}</strong> <span className="muted">{question.kana}</span>
+            <div><strong>#{question.number}　{question.word}</strong> <span className="muted">{question.kana}</span>{question.page && <span className="muted"> · p.{question.page}</span>}
               <p>回答 {question.answer || "未回答"}</p>
               {(question.mark || role === "admin") && <p>正答 {question.expected?.join("、")}</p>}
               {question.explanation && (question.mark || role === "admin") && <p className="muted">{question.explanation}</p>}

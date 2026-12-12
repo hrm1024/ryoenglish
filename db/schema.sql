@@ -5,6 +5,7 @@ create table if not exists public.app_users (
 
 create table if not exists public.entries (
   number integer primary key check (number between 1 and 2020),
+  page integer check (page between 1 and 1000),
   word text not null,
   kana text not null default '',
   answers text[] not null check (cardinality(answers) > 0),
@@ -14,6 +15,8 @@ create table if not exists public.entries (
   explanation text not null default '',
   source text not null check (source in ('sample', 'permitted'))
 );
+
+alter table public.entries add column if not exists page integer check (page between 1 and 1000);
 
 create table if not exists public.assignments (
   id uuid primary key default gen_random_uuid(),

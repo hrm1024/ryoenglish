@@ -1,7 +1,7 @@
 export type Role = "admin" | "learner";
 export type Mark = "correct" | "partial" | "wrong";
 export type Entry = {
-  number: number; word: string; kana: string; answers: string[]; aliases: string[];
+  number: number; page?: number | null; word: string; kana: string; answers: string[]; aliases: string[];
   example: string; target: string; explanation: string; source: "sample" | "permitted";
 };
 export type Question = Entry & { options?: string[] };
