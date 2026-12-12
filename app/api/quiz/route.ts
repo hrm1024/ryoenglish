@@ -59,7 +59,7 @@ function detail(attempt: Attempt, admin: boolean) {
   const cameraPaused = (attempt.pause_reason ?? "").split(",").includes("camera");
   const questions = attempt.questions.map((question, index) => {
     const marked = question.number in attempt.marks;
-    const revealed = !active ? admin || attempt.status !== "review" || marked : attempt.practice && marked;
+    const revealed = !active || (attempt.practice && marked);
     return {
       index, word: question.word, kana: question.kana,
       example: !attempt.practice ? question.example : "", target: question.target,

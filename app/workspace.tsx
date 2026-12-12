@@ -673,8 +673,8 @@ export function Workspace() {
           <div className="results">{attempt.questions.map((question) => <div className="result" key={question.index}>
             <div><strong>#{question.number}　{question.word}</strong> <span className="muted">{question.kana}</span>{question.page && <span className="muted"> · p.{question.page}</span>}
               {attempt.status === "review" && !question.mark && role !== "admin" ? <div className="answer-comparison">
-                <p><strong>あなたの回答</strong>{question.answer || "未回答"}</p>
-                <p><strong>正解候補</strong>{question.expected?.join("、") || "登録なし"}</p>
+                <p><strong>回答</strong>{question.answer || "未回答"}</p>
+                <p><strong>正答</strong>{question.expected?.join("、") || "登録なし"}</p>
               </div> : <>
                 <p>回答 {question.answer || "未回答"}</p>
                 {(question.mark || role === "admin") && <p>正答 {question.expected?.join("、")}</p>}
