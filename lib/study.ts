@@ -2,7 +2,7 @@ import type { Entry } from "./quiz";
 
 export type StudyMode = "memorize" | "weak";
 export type StudySource = "today" | "range" | "weak" | "unlearned";
-export type StudyStage = "learn" | "mini-quiz" | "mini-result" | "full-ready" | "full-quiz" | "full-segment-result" | "full-result" | "weak-review" | "weak-quiz" | "mini-review" | "complete";
+export type StudyStage = "learn" | "mini-quiz" | "mini-result" | "full-ready" | "full-quiz" | "full-segment-result" | "full-result" | "weak-review" | "weak-quiz" | "mini-review" | "mini-review-result" | "complete";
 export type StudyWord = Pick<Entry,
   "number" | "page" | "word" | "kana" | "ipa" | "part_of_speech" | "answers" |
   "example" | "target" | "example_translation" | "contextual_meaning" | "explanation" | "study_explanation" | "memory_hint"
@@ -41,6 +41,9 @@ export type StudyState = {
   fullSegmentWrong: number[];
   wrongCounts: Record<string, number>;
   wrongNumbers: number[];
+  miniReviewCorrect: number;
+  miniReviewTotal: number;
+  miniReviewMisses: number[];
   coveredNumbers: number[];
   weakQueue: number[];
   weakRound: number;
@@ -99,7 +102,8 @@ export function createStudyState(input: {
     stage: input.mode === "weak" ? "weak-review" : "learn", quiz: null,
     miniCorrect: 0, miniTotal: 0, miniResults: [], fullOrder: [], fullCorrect: 0, fullTotal: 0,
     fullWrongNumbers: [], fullPosition: 0, fullSegmentCorrect: 0, fullSegmentTotal: 0,
-    fullSegmentWrong: [], wrongCounts: {}, wrongNumbers: [], coveredNumbers: [],
+    fullSegmentWrong: [], wrongCounts: {}, wrongNumbers: [], miniReviewCorrect: 0,
+    miniReviewTotal: 0, miniReviewMisses: [], coveredNumbers: [],
     weakQueue: input.mode === "weak" ? numbers : [], weakRound: 0, weakCorrect: 0,
     weakTotal: 0, weakMisses: [], startedAt: Date.now(), completedAt: null,
   };
