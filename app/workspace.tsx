@@ -552,7 +552,7 @@ export function Workspace() {
         </form></section>
       </div>}
       {role === "learner" && <section className="card"><h2>学習モード</h2><p>目的に合わせてトレーニングを選べます。暗記トレーニングは受験履歴と分けて保存します。</p><div className="row">
-        <button disabled={busy} onClick={() => setStudyMode("memorize")}>単語を覚える</button>
+        <button disabled={busy} onClick={() => setStudyMode("memorize")}>単語トレーニング</button>
         <button className="secondary" disabled={busy} onClick={() => setStudyMode("weak")}>苦手を克服する</button>
       </div></section>}
       <section className="card"><h2>{role === "learner" ? "テスト予定・学習範囲" : "テスト予定"}</h2>
@@ -563,7 +563,7 @@ export function Workspace() {
               <p>{assignment.numbers.length}語 · 記述 {minutesFor(assignment.numbers.length)}分</p></div>
             {assignment.date > today && role === "learner" && <p className="muted">本番テストは{assignment.date}から受験できます。暗記トレーニングは今日から使えます。</p>}
             {role === "learner" && <div className="row">
-              <button disabled={busy || assignment.date > today} onClick={() => void begin(assignment, true)}>覚えたか確認する（4択）</button>
+              <button disabled={busy || assignment.date > today} onClick={() => void begin(assignment, true)}>単語トレーニング（4択問題のみ）</button>
               <button className="secondary" disabled={busy || assignment.date > today} onClick={() => setConfirm(assignment)}>本番記述式テスト</button>
             </div>}
           </div>)}

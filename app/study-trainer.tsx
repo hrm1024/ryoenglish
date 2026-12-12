@@ -14,6 +14,26 @@ function ranges(numbers: number[]) {
   return out.join("、");
 }
 
+function emphasize(text: string, target: string) {
+  if (!text || !target) return text;
+  const at = text.indexOf(target);
+  if (at < 0) return text;
+  return <>{text.slice(0, at)}<mark>{target}</mark>{text.slice(at + target.length)}</>;
+}
+
+function englishTarget(word: string, sentence: string) {
+  if (!word || !sentence) return "";
+  const forms = new Set([word, `${word}s`, `${word}es`, `${word}ed`, `${word}ing`, `${word}d`]);
+  if (/[^aeiou]y$/i.test(word)) { forms.add(`${word.slice(0, -1)}ies`); forms.add(`${word.slice(0, -1)}ied`); forms.add(`${word.slice(0, -1)}ying`); }
+  if (/e$/i.test(word)) { forms.add(`${word.slice(0, -1)}ing`); forms.add(`${word.slice(0, -1)}d`); }
+  if (/[aeiou][^aeiou]$/i.test(word)) { const last = word.at(-1); forms.add(`${word}${last}ed`); forms.add(`${word}${last}ing`); }
+  for (const form of [...forms].sort((a, b) => b.length - a.length)) {
+    const match = sentence.match(new RegExp(`\\b${form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i"));
+    if (match) return match[0];
+  }
+  return "";
+}
+
 function WordCard({ word }: { word: StudyWord }) {
   const [message, setMessage] = useState("");
   function speak() {
@@ -26,8 +46,8 @@ function WordCard({ word }: { word: StudyWord }) {
     <button type="button" className="secondary study-audio" onClick={speak}>🔊 発音を聞く</button>{message && <p role="status">{message}</p>}
     <dl className="study-details">
       <dt>日本語の意味</dt><dd>{word.answers.join("、")}</dd>
-      <dt>原本の例文</dt><dd>{word.example || <span className="muted">未登録</span>}</dd>
-      <dt>例文の日本語訳</dt><dd>{word.example_translation || <span className="muted">未登録</span>}</dd>
+      <dt>原本の例文</dt><dd>{word.example ? emphasize(word.example, englishTarget(word.word, word.example)) : <span className="muted">未登録</span>}</dd>
+      <dt>例文の日本語訳</dt><dd>{word.example_translation ? emphasize(word.example_translation, word.contextual_meaning ?? "") : <span className="muted">未登録</span>}</dd>
     </dl>
   </article>;
 }
@@ -144,16 +164,16 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
     const elapsed = Math.max(0, Math.ceil(((state.completedAt ?? state.startedAt) - state.startedAt) / 60_000));
     const cardList = (numbers: number[]) => <div className="study-words">{numbers.map((number) => { const item = words.get(number); return item ? <WordCard key={number} word={item} /> : null; })}</div>;
     return <section className="card study-trainer">
-      <div className="test-head"><div><h2>{state.mode === "weak" ? "苦手を克服する" : "単語を覚える"}</h2><p className="muted">{state.source === "range" ? ranges(state.words.map((item) => item.number)) : `${state.sourceLabel} · ${ranges(state.words.map((item) => item.number))}`} · {state.words.length}語</p></div><button className="quiet" onClick={onClose}>ホームに戻る</button></div>
+      <div className="test-head"><div><h2>{state.mode === "weak" ? "苦手を克服する" : "単語トレーニング"}</h2><p className="muted">{state.source === "range" ? ranges(state.words.map((item) => item.number)) : `${state.sourceLabel} · ${ranges(state.words.map((item) => item.number))}`} · {state.words.length}語</p></div><button className="quiet" onClick={onClose}>ホームに戻る</button></div>
       {error && <p className="alert" role="alert">{error}</p>}{busy && <p className="muted" role="status">保存中…</p>}
 
       {state.stage === "learn" && <><p className="study-progress">新規学習 {state.coveredNumbers.length}/{state.words.length}語 · セット {state.batchIndex + 1}/{state.batches.length} · {state.batchSize}語ずつ</p><progress max={state.words.length} value={state.coveredNumbers.length} />
         {cardList(state.batches[state.batchIndex] ?? [])}<button disabled={busy} onClick={() => void beginMini()}>テスト開始</button></>}
 
       {q && word && qItem && <><p className="study-progress">{q.kind === "mini" ? `小テスト ${state.batchIndex + 1}/${state.batches.length}` : q.kind === "full" ? `総復習 ${state.fullPosition + 1}/${state.words.length}` : `苦手復習 ${state.weakRound + 1}周目 · ${q.index + 1}/${q.questions.length}`}</p><progress max={q.questions.length} value={q.index + Number(Boolean(qResponse))} />
-        <div className="study-quiz-word"><span className="muted">単語帳 #{word.number}</span><h3>{word.word}</h3><p className="kana">{word.kana}</p></div><p>意味を選んでください。</p>
+        <div className="study-quiz-word"><span className="muted">単語帳 #{word.number}</span><h3>{word.word}</h3><p className="kana">{word.kana}{word.ipa ? ` · /${word.ipa}/` : ""}</p><p className="study-example">{word.example ? emphasize(word.example, englishTarget(word.word, word.example)) : "例文未登録"}</p></div><p>意味を選んでください。</p>
         <div className="study-options">{qItem.choices.map((choice) => { const chosen = qResponse?.selected === choice; return <button key={choice} className={qResponse ? chosen ? qResponse.correct ? "good" : "bad" : "secondary" : "secondary"} disabled={Boolean(qResponse) || busy} onClick={() => void choose(choice)}>{choice}</button>; })}</div>
-        {qResponse && <div className={qResponse.correct ? "study-feedback good" : "study-feedback bad"}><strong>{qResponse.correct ? "正解" : "不正解"}</strong>{!qResponse.correct && <p>正しい意味：{word.answers.join("、")}</p>}<button disabled={busy} onClick={() => void advanceQuiz()}>{q.index + 1 === q.questions.length ? "結果を見る" : "次へ"}</button></div>}
+        {qResponse && <div className={qResponse.correct ? "study-feedback good" : "study-feedback bad"}><strong>{qResponse.correct ? "正解" : "不正解"}</strong>{!qResponse.correct && <div><p>正しい意味：{word.answers.join("、")}</p><p>例文の日本語訳：{word.example_translation ? emphasize(word.example_translation, word.contextual_meaning ?? "") : "未登録"}</p></div>}<button disabled={busy} onClick={() => void advanceQuiz()}>{q.index + 1 === q.questions.length ? "結果を見る" : "次へ"}</button></div>}
       </>}
 
       {state.stage === "mini-result" && latest && <><h3>小テスト結果</h3><p className="score">{latest.correct}<span> / {latest.total}問 · {pct(latest.correct, latest.total)}</span></p><p>累積 {state.miniCorrect}/{state.miniTotal}問 · {pct(state.miniCorrect, state.miniTotal)}</p><p>今回の誤答 {latest.wrongNumbers.length}語 · 累積誤答 {state.wrongNumbers.length}語 / 延べ{totalWrong}回</p><p>全範囲進捗 {state.coveredNumbers.length}/{state.words.length}語 · 残り新規 {state.words.length - state.coveredNumbers.length}語</p>{cardList(latest.wrongNumbers)}<button disabled={busy} onClick={() => void (async () => { if (state.batchIndex + 1 < state.batches.length) await persist({ ...state, batchIndex: state.batchIndex + 1, stage: "learn" }); else await persist({ ...state, fullOrder: shuffle(state.words.map((item) => item.number)), fullPosition: 0, stage: "full-ready" }); })()}>{state.batchIndex + 1 < state.batches.length ? `次の${state.batchSize}語を覚える` : "全範囲の総復習へ"}</button></>}
@@ -172,9 +192,9 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
 
   const plan = preview ? previewTraining(preview.words.length, pace) : null;
   return <section className="card study-trainer">
-    <div className="test-head"><div><h2>{mode === "weak" ? "苦手を克服する" : "単語を覚える"}</h2><p className="muted">{mode === "weak" ? "過去の誤答を確認し、正解できるまで繰り返します。" : "解説・暗記と、直近2セットの小テストを繰り返します。"}</p></div><button className="quiet" onClick={onClose}>ホームに戻る</button></div>
+    <div className="test-head"><div><h2>{mode === "weak" ? "苦手を克服する" : "単語トレーニング"}</h2><p className="muted">{mode === "weak" ? "過去の誤答を確認し、正解できるまで繰り返します。" : "解説・暗記と、直近2セットの小テストを繰り返します。"}</p></div><button className="quiet" onClick={onClose}>ホームに戻る</button></div>
     {error && <p className="alert" role="alert">{error}</p>}
-    {saved.length > 0 && <section className="study-resumable"><h3>保存済みトレーニング</h3>{saved.map((item) => <div className="history" key={item.id}><span>{ranges(item.scope_numbers)} · {item.scope_numbers.length}語 · {item.batch_size}語ずつ · {item.status === "complete" ? "完了" : "進行中"}</span><button className="secondary" disabled={busy} onClick={() => void resume(item.id)}>{item.status === "complete" ? "結果を見る" : "途中から再開"}</button></div>)}</section>}
+    {saved.length > 0 && <section className="study-resumable"><h3>保存済みトレーニング</h3>{saved.slice(0, 1).map((item) => <div className="history" key={item.id}><span>{ranges(item.scope_numbers)} · {item.scope_numbers.length}語 · {item.batch_size}語ずつ · {item.status === "complete" ? "完了" : "進行中"}</span><button className="secondary" disabled={busy} onClick={() => void resume(item.id)}>{item.status === "complete" ? "結果を見る" : "途中から再開"}</button></div>)}</section>}
     {mode === "memorize" ? <form onSubmit={(event) => { event.preventDefault(); if (preview && !preview.missing.length) void start(); }}>
       <label>学習範囲<select value={source} onChange={(event) => { setSource(event.target.value as StudySource); setPreview(null); }}><option value="today">今日の学習範囲（初期選択）</option><option value="range">任意の番号範囲</option><option value="weak">苦手単語</option><option value="unlearned">未学習単語</option></select></label>
       {source === "range" && <label>単語帳番号（例：201-300, 451-500）<input value={range} onChange={(event) => { setRange(event.target.value); setPreview(null); }} placeholder="201-300, 451-500" /></label>}

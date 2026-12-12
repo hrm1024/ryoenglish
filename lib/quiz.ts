@@ -2,7 +2,7 @@ export type Role = "admin" | "learner";
 export type Mark = "correct" | "partial" | "wrong";
 export type Entry = {
   number: number; page?: number | null; word: string; kana: string; answers: string[]; aliases: string[];
-  ipa?: string; part_of_speech?: string; example_translation?: string;
+  ipa?: string; part_of_speech?: string; example_translation?: string; contextual_meaning?: string;
   study_explanation?: string; memory_hint?: string;
   example: string; target: string; explanation: string; source: "sample" | "permitted";
 };
@@ -27,7 +27,7 @@ export function normalize(value: string) {
 export function exactMark(entry: Entry, value: string): Mark | undefined {
   const answer = normalize(value);
   if (!answer) return "wrong";
-  return [...entry.answers, ...entry.aliases].some((candidate) => normalize(candidate) === answer)
+  return [...entry.answers, ...entry.aliases, entry.contextual_meaning ?? ""].some((candidate) => normalize(candidate) === answer)
     ? "correct" : undefined;
 }
 
@@ -58,11 +58,11 @@ function shuffle<T>(values: readonly T[]) {
 export function makeQuestions(entries: Entry[], pool: Entry[], practice: boolean): Question[] {
   return shuffle(entries).map((entry) => {
     if (!practice) return entry;
-    const meanings = new Set([...entry.answers, ...entry.aliases].map(normalize));
+    const meanings = new Set([...entry.answers, ...entry.aliases, ...(entry.contextual_meaning ? [entry.contextual_meaning] : [])].map(normalize));
     const distractors = new Map<string, string>();
     for (const other of shuffle(pool)) {
       if (other.number === entry.number) continue;
-      if ([...other.answers, ...other.aliases].some((answer) => meanings.has(normalize(answer)))) continue;
+      if ([...other.answers, ...other.aliases, ...(other.contextual_meaning ? [other.contextual_meaning] : [])].some((answer) => meanings.has(normalize(answer)))) continue;
       const candidate = other.answers[0];
       distractors.set(normalize(candidate), candidate);
       if (distractors.size === 3) break;

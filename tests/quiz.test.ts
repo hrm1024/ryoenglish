@@ -24,6 +24,7 @@ test("候補の表記を正規化し、否定や反対語の解答を自動で�
   assert.equal(exactMark(word(3, ["許可する"]), "許可しない"), undefined);
   assert.equal(exactMark(word(4, ["減少する"]), "増える"), undefined);
   assert.equal(exactMark(word(5, ["許可する"]), "  "), "wrong");
+  assert.equal(exactMark({ ...word(6, ["購入する"]), contextual_meaning: "買い求める" }, "買い求める"), "correct");
 });
 
 test("4択で登録済みの意味が重複しない", () => {

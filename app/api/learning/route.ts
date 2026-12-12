@@ -75,9 +75,10 @@ async function resolveScope(viewer: Viewer, source: StudySource, range: string) 
   const missing = requested.filter((number) => !byNumber.has(number));
   const words = requested.filter((number) => byNumber.has(number)).map((number) => byNumber.get(number)!)
     .sort((a, b) => a.number - b.number)
-    .map(({ number, page, word, kana, ipa, part_of_speech, answers, example, target, example_translation, explanation, study_explanation, memory_hint }) => ({
-      number, page, word, kana, ipa, part_of_speech, answers, example, target,
-      example_translation, explanation, study_explanation, memory_hint,
+    .map(({ number, page, word, kana, ipa, part_of_speech, answers, example, target, example_translation, contextual_meaning, explanation, study_explanation, memory_hint }) => ({
+      number, page, word, kana, ipa, part_of_speech,
+      answers: contextual_meaning ? [...new Set([...answers, contextual_meaning])] : answers, example, target,
+      example_translation, contextual_meaning, explanation, study_explanation, memory_hint,
     } satisfies StudyWord));
   return { requested, missing, words, sourceLabel };
 }
@@ -114,9 +115,15 @@ export async function GET(request: NextRequest) {
     }
     if (request.nextUrl.searchParams.has("sessions")) {
       const { data, error } = await viewer.db.from("learning_sessions").select("id,mode,source,scope_numbers,batch_size,status,revision,started_at,updated_at")
-        .eq("learner", viewer.id).order("updated_at", { ascending: false }).limit(20);
+        .eq("learner", viewer.id).order("updated_at", { ascending: false }).limit(1000);
       if (error) throw new RequestError("再開可能な学習を読み込めませんでした。", 503);
-      return json({ sessions: data });
+      const latest = data?.[0] ? [data[0]] : [];
+      const olderIds = (data ?? []).slice(1).map((session) => session.id);
+      if (olderIds.length) {
+        const { error: deleteError } = await viewer.db.from("learning_sessions").delete().eq("learner", viewer.id).in("id", olderIds);
+        if (deleteError) throw new RequestError("古いトレーニング履歴を整理できませんでした。", 503);
+      }
+      return json({ sessions: latest });
     }
     const source = sourceSchema.safeParse(request.nextUrl.searchParams.get("source") ?? "today");
     if (!source.success) throw new RequestError("学習範囲を選び直してください。", 400);
@@ -156,6 +163,8 @@ export async function POST(request: NextRequest) {
         status: "active", state, covered_numbers: [], miss_counts: {},
       }).select("id,revision,state").single();
       if (error) throw new RequestError("学習セッションを開始できませんでした。DB移行を確認してください。", 503);
+      const { error: pruneError } = await viewer.db.from("learning_sessions").delete().eq("learner", viewer.id).neq("id", data.id);
+      if (pruneError) throw new RequestError("以前のトレーニング履歴を整理できませんでした。", 503);
       return json(data, 201);
     }
 

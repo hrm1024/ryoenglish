@@ -16,6 +16,7 @@ create table if not exists public.entries (
   target text not null default '',
   explanation text not null default '',
   example_translation text not null default '',
+  contextual_meaning text not null default '',
   study_explanation text not null default '',
   memory_hint text not null default '',
   source text not null check (source in ('sample', 'permitted'))
@@ -25,6 +26,7 @@ alter table public.entries add column if not exists page integer check (page bet
 alter table public.entries add column if not exists ipa text not null default '';
 alter table public.entries add column if not exists part_of_speech text not null default '';
 alter table public.entries add column if not exists example_translation text not null default '';
+alter table public.entries add column if not exists contextual_meaning text not null default '';
 alter table public.entries add column if not exists study_explanation text not null default '';
 alter table public.entries add column if not exists memory_hint text not null default '';
 

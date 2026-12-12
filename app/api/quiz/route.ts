@@ -13,7 +13,7 @@ const entrySchema = z.object({
   number: z.number().int().min(1).max(2020), word: z.string().trim().min(1).max(120),
   page: z.number().int().min(1).max(1000).nullable().optional(),
   kana: shortText.default(""), answers: z.array(z.string().trim().min(1).max(160)).min(1).max(20),
-  ipa: shortText.default(""), part_of_speech: shortText.default(""), example_translation: shortText.default(""),
+  ipa: shortText.default(""), part_of_speech: shortText.default(""), example_translation: shortText.default(""), contextual_meaning: shortText.default(""),
   study_explanation: shortText.default(""), memory_hint: shortText.default(""),
   aliases: z.array(z.string().trim().min(1).max(160)).max(40).default([]),
   example: shortText.default(""), target: shortText.default(""), explanation: shortText.default(""),
@@ -225,7 +225,7 @@ export async function POST(request: NextRequest) {
         seen.add(entry.number);
         if (entry.target && !entry.example.includes(entry.target)) throw new RequestError(`番号 ${entry.number} の強調語が例文にありません。`);
       }
-      const { error } = await viewer.db.from("entries").upsert(input.entries.map((entry) => ({ ...entry, source: input.source })));
+      const { error } = await viewer.db.from("entries").upsert(input.entries.map((entry) => ({ ...entry, answers: entry.contextual_meaning ? [...new Set([...entry.answers, entry.contextual_meaning])] : entry.answers, source: input.source })));
       check(error);
       return json({ imported: input.entries.length });
     }

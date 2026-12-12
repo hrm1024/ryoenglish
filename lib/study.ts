@@ -5,7 +5,7 @@ export type StudySource = "today" | "range" | "weak" | "unlearned";
 export type StudyStage = "learn" | "mini-quiz" | "mini-result" | "full-ready" | "full-quiz" | "full-segment-result" | "full-result" | "weak-review" | "weak-quiz" | "complete";
 export type StudyWord = Pick<Entry,
   "number" | "page" | "word" | "kana" | "ipa" | "part_of_speech" | "answers" |
-  "example" | "target" | "example_translation" | "explanation" | "study_explanation" | "memory_hint"
+  "example" | "target" | "example_translation" | "contextual_meaning" | "explanation" | "study_explanation" | "memory_hint"
 >;
 export type QuizKind = "mini" | "full" | "weak";
 export type QuizResponse = { number: number; selected: string; correct: boolean };
