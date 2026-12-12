@@ -25,7 +25,7 @@ catch (error) {
   await writeFile(accountsPath, JSON.stringify(accounts, null, 2), { mode: 0o600, flag: "wx" });
 }
 
-const sql = postgres(POSTGRES_PRISMA_URL || POSTGRES_URL, { ssl: "verify-full", max: 1, prepare: false });
+const sql = postgres(POSTGRES_URL || POSTGRES_PRISMA_URL, { ssl: "verify-full", max: 1, prepare: false });
 const client = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, { auth: { persistSession: false } });
 try {
   await sql.begin(async (tx) => {
@@ -44,6 +44,7 @@ try {
     })();
     await sql`insert into public.app_users (id, role) values (${id}, ${account.role}) on conflict (id) do nothing`;
   }
+  await sql.unsafe(await readFile("db/close-signup.sql", "utf8")).simple();
   if (process.env.RYO_LOAD_SAMPLE === "1") {
     const sample = JSON.parse(await readFile("private/sample-150.json", "utf8"));
     await sql.begin(async (tx) => {

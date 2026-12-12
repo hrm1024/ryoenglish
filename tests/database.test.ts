@@ -15,6 +15,8 @@ test("実DBスキーマでRLS、締切、停止枠、競合時の保存を確認
       insert into auth.users values ('00000000-0000-4000-8000-000000000001');
     `);
     await db.exec(await readFile("db/schema.sql", "utf8"));
+    await db.exec(await readFile("db/close-signup.sql", "utf8"));
+    await assert.rejects(db.query("insert into auth.users values ('00000000-0000-4000-8000-000000000010')"), /registration is disabled/);
     await db.exec(`
       insert into public.app_users values ('00000000-0000-4000-8000-000000000001', 'learner');
       insert into public.assignments (id, date, numbers)
