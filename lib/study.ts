@@ -106,7 +106,7 @@ export function createStudyState(input: {
     fullWrongNumbers: [], fullPosition: 0, fullSegmentCorrect: 0, fullSegmentTotal: 0,
     fullSegmentWrong: [], wrongCounts: {}, wrongNumbers: [], miniReviewCorrect: 0,
     miniReviewTotal: 0, miniReviewMisses: [], coveredNumbers: [],
-    weakQueue: input.mode === "weak" ? numbers : [], weakRound: 0, weakCorrect: 0,
+    weakQueue: input.mode === "weak" ? batches[0] ?? [] : [], weakRound: 0, weakCorrect: 0,
     weakTotal: 0, weakMisses: [], startedAt: Date.now(), completedAt: null,
   };
 }

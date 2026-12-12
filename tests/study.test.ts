@@ -48,3 +48,18 @@ test("4択のみトレーニングは指定した問題数で範囲をランダ�
     assert.ok(quiz.questions.every((question) => question.choices.length === 4));
   }
 });
+
+test("苦手復習は5語または10語ずつに分け、最初のセットから順に開始する", () => {
+  const words: StudyWord[] = Array.from({ length: 12 }, (_, index) => ({
+    number: index + 1, word: `word-${index}`, page: 1, kana: "", ipa: "", part_of_speech: "",
+    answers: [`meaning-${index}`], aliases: [], example: "", target: "", explanation: "",
+    example_translation: "", study_explanation: "", memory_hint: "",
+  } as StudyWord));
+  const distractors = Object.fromEntries(words.map((word) => [String(word.number), words.filter((other) => other.number !== word.number).map((other) => other.answers[0])]));
+  const fiveAtATime = createStudyState({ mode: "weak", source: "weak", sourceLabel: "苦手単語", batchSize: 5, words, distractors });
+  assert.deepEqual(fiveAtATime.batches.map((batch) => batch.length), [5, 5, 2]);
+  assert.deepEqual(fiveAtATime.weakQueue, [1, 2, 3, 4, 5]);
+  const tenAtATime = createStudyState({ mode: "weak", source: "weak", sourceLabel: "苦手単語", batchSize: 10, words, distractors });
+  assert.deepEqual(tenAtATime.batches.map((batch) => batch.length), [10, 2]);
+  assert.deepEqual(tenAtATime.weakQueue, Array.from({ length: 10 }, (_, index) => index + 1));
+});

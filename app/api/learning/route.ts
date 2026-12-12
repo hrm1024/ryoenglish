@@ -49,8 +49,17 @@ async function resolveScope(viewer: Viewer, source: StudySource, range: string) 
     sourceLabel = range.trim();
   } else if (source === "weak") {
     const history = await histories(viewer);
-    requested = collectWeakNumbers(history.attempts, history.sessions, history.seededNumbers);
-    sourceLabel = "苦手単語";
+    const weakNumbers = collectWeakNumbers(history.attempts, history.sessions, history.seededNumbers);
+    if (range.trim()) {
+      let filterNumbers: number[];
+      try { filterNumbers = parseRanges(range); } catch (error) { throw new RequestError((error as Error).message); }
+      const filter = new Set(filterNumbers);
+      requested = weakNumbers.filter((number) => filter.has(number));
+      sourceLabel = `${range.trim()}の苦手単語`;
+    } else {
+      requested = weakNumbers;
+      sourceLabel = "苦手単語";
+    }
   } else {
     const [entries, history] = await Promise.all([allEntries(viewer), histories(viewer)]);
     const covered = new Set(history.sessions.flatMap((session) => session.covered_numbers ?? []));
@@ -101,10 +110,15 @@ export async function GET(request: NextRequest) {
       return json(data);
     }
     if (request.nextUrl.searchParams.has("sessions")) {
-      const { data, error } = await viewer.db.from("learning_sessions").select("id,mode,source,scope_numbers,batch_size,status,revision,started_at,updated_at,state")
+      const { data, error } = await viewer.db.from("learning_sessions").select("id,mode,source,scope_numbers,batch_size,status,revision,started_at,updated_at")
         .eq("learner", viewer.id).order("updated_at", { ascending: false }).limit(1000);
       if (error) throw new RequestError("再開可能な学習を読み込めませんでした。", 503);
-      const latest = data?.[0] ? [{ ...data[0], mode: data[0].state?.mode ?? data[0].mode, batch_size: data[0].state?.batchSize ?? data[0].batch_size }] : [];
+      let latest = data?.[0] ? [data[0]] : [];
+      if (data?.[0]) {
+        const { data: latestState, error: stateError } = await viewer.db.from("learning_sessions").select("state").eq("id", data[0].id).eq("learner", viewer.id).single();
+        if (stateError) throw new RequestError("再開可能な学習の設定を読み込めませんでした。", 503);
+        latest = [{ ...data[0], mode: latestState.state?.mode ?? data[0].mode, batch_size: latestState.state?.batchSize ?? data[0].batch_size }];
+      }
       const olderIds = (data ?? []).slice(1).map((session) => session.id);
       if (olderIds.length) {
         const { error: deleteError } = await viewer.db.from("learning_sessions").delete().eq("learner", viewer.id).in("id", olderIds);
