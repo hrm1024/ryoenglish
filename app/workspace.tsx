@@ -32,13 +32,23 @@ const eventLabels: Record<string, string> = {
   "admin-resume": "管理者が再開", graded: "手動採点",
 };
 const markLabels: Record<Mark, string> = { correct: "○ 正解", partial: "△ 要復習", wrong: "× 不正解" };
+const sessionKey = "ryo-session-changed";
+
+class ApiError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
+function notifySessionChange() {
+  try { localStorage.setItem(sessionKey, crypto.randomUUID()); }
+  catch { /* The tab still checks its session when focused. */ }
+}
 
 async function request<T>(url: string, data?: ApiPayload): Promise<T> {
   const response = await fetch(url, data ? {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
   } : { cache: "no-store" });
   const body = await response.json();
-  if (!response.ok) throw new Error(body.error ?? "通信に失敗しました。");
+  if (!response.ok) throw new ApiError(body.error ?? "通信に失敗しました。", response.status);
   return body;
 }
 
@@ -106,13 +116,17 @@ export function Workspace() {
   const video = useRef<HTMLVideoElement | null>(null);
   const draftRef = useRef<Record<number, string>>({});
   const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const sessionRole = useRef<Role | null | undefined>(undefined);
+  const sessionVersion = useRef(0);
+  const sessionCheck = useRef(0);
   const active = attempt?.status === "active";
   const running = !!active && !attempt?.practice && role === "learner";
   const activeId = attempt?.id;
 
   const load = useCallback(async () => {
+    const version = sessionVersion.current;
     const data = await request<Overview>("/api/quiz");
-    setOverview(data);
+    if (version === sessionVersion.current) setOverview(data);
   }, []);
 
   const show = useCallback((data: Detail) => {
@@ -127,8 +141,55 @@ export function Workspace() {
     setCameraOn(false);
   }, []);
 
+  const applyRole = useCallback((next: Role | null) => {
+    if (sessionRole.current === next) return false;
+    sessionRole.current = next;
+    sessionVersion.current++;
+    stopCamera();
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    draftRef.current = {};
+    setDrafts({});
+    setConfirm(null);
+    setCompleteSet(false);
+    setAttempt(null);
+    setOverview(null);
+    setRole(next);
+    return true;
+  }, [stopCamera]);
+
+  const synchronizeSession = useCallback(async () => {
+    const check = ++sessionCheck.current;
+    const previous = sessionRole.current;
+    let next: Role | null;
+    try {
+      next = (await request<{ role: Role }>("/api/auth")).role;
+    } catch (issue) {
+      if (!(issue instanceof ApiError) || (issue.status !== 401 && issue.status !== 403)) throw issue;
+      next = null;
+    }
+    if (check !== sessionCheck.current) return false;
+    const changed = applyRole(next);
+    if (changed) {
+      setError("");
+      if (previous !== undefined && previous !== null) {
+        setNotice("ログイン状態が変わったため、表示を更新しました。受験する場合は受験者用パスワードでログインしてください。");
+      }
+      if (next) await load();
+    }
+    return changed;
+  }, [applyRole, load]);
+
   const mutate = useCallback((data: ApiPayload) => {
-    const run = () => request<Detail>("/api/quiz", { ...data, device: deviceId() });
+    const version = sessionVersion.current;
+    const verifyVersion = () => {
+      if (version !== sessionVersion.current) throw new ApiError("ログイン状態が変わりました。", 409);
+    };
+    const run = async () => {
+      verifyVersion();
+      const result = await request<Detail>("/api/quiz", { ...data, device: deviceId() });
+      verifyVersion();
+      return result;
+    };
     const next = queue.current.then(run, run);
     queue.current = next;
     return next;
@@ -136,23 +197,34 @@ export function Workspace() {
 
   useEffect(() => {
     let live = true;
-    Promise.resolve().then(() => setToday(todayJst()));
-    request<{ role: Role }>("/api/auth").then(async (me) => {
-      if (!live) return;
-      setRole(me.role);
-      await load();
-    }).catch((issue: Error) => {
-      if (live) { setRole(null); if (issue.message !== "ログインしてください。") setError(issue.message); }
-    });
-    return () => { live = false; stopCamera(); };
-  }, [load, stopCamera]);
+    const sync = () => {
+      void synchronizeSession().catch((issue: Error) => {
+        if (!live) return;
+        if (sessionRole.current === undefined) applyRole(null);
+        setError(issue.message);
+      });
+    };
+    const storage = (event: StorageEvent) => { if (event.key === sessionKey) sync(); };
+    const visible = () => { if (!document.hidden) sync(); };
+    Promise.resolve().then(() => { if (live) { setToday(todayJst()); sync(); } });
+    window.addEventListener("storage", storage);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      live = false;
+      window.removeEventListener("storage", storage);
+      document.removeEventListener("visibilitychange", visible);
+      stopCamera();
+    };
+  }, [applyRole, stopCamera, synchronizeSession]);
 
   useEffect(() => {
     if (cameraOn && video.current) video.current.srcObject = stream.current;
   }, [cameraOn, active]);
 
   const refresh = useCallback(async (id: string) => {
+    const version = sessionVersion.current;
     const fresh = await request<Detail>(`/api/quiz?id=${id}&device=${deviceId()}`);
+    if (version !== sessionVersion.current) throw new ApiError("ログイン状態が変わりました。", 409);
     show(fresh);
     if (fresh.status !== "active") {
       stopCamera();
@@ -233,7 +305,11 @@ export function Workspace() {
   async function perform(operation: () => Promise<void>) {
     setBusy(true); setError(""); setNotice("");
     try { await operation(); }
-    catch (issue) { setError(issue instanceof Error ? issue.message : "通信に失敗しました。"); }
+    catch (issue) {
+      const recovered = issue instanceof ApiError && (issue.status === 401 || issue.status === 403)
+        && await synchronizeSession().catch(() => false);
+      if (!recovered) setError(issue instanceof Error ? issue.message : "通信に失敗しました。");
+    }
     finally { setBusy(false); }
   }
 
@@ -242,9 +318,8 @@ export function Workspace() {
     const form = new FormData(event.currentTarget);
     await perform(async () => {
       await request("/api/auth", { password: form.get("password") });
-      const me = await request<{ role: Role }>("/api/auth");
-      setRole(me.role);
-      await load();
+      await synchronizeSession();
+      notifySessionChange();
     });
   }
 
@@ -411,7 +486,10 @@ export function Workspace() {
         {!running && <button className="quiet" onClick={() => void perform(async () => {
           await request("/api/auth", { action: "logout" });
           Object.keys(localStorage).filter((key) => key.startsWith("ryo-draft-")).forEach((key) => localStorage.removeItem(key));
-          sessionStorage.removeItem("ryo-active"); setAttempt(null); setOverview(null); setRole(null);
+          sessionStorage.removeItem("ryo-active");
+          sessionCheck.current++;
+          applyRole(null);
+          notifySessionChange();
         })}>ログアウト</button>}</div>}
     </header>
     {error && <p className="alert" role="alert">{error}</p>}
