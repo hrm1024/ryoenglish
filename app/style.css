@@ -5,3 +5,4 @@ form{margin:0}label{display:block;font-weight:650;margin-bottom:12px}label.inlin
 @media(max-width:620px){main{width:min(100% - 22px,1040px)}.grid,.options{grid-template-columns:1fr}.site-header{min-height:62px}.result{align-items:flex-start}}
 .study-feedback{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.study-feedback>div{flex:1 1 100%;order:2}.study-feedback>button{margin-left:auto;order:3}.study-example{line-height:1.7}.study-word mark,.study-quiz-word mark,.study-feedback mark{font-weight:700;background:#fff0a8;color:inherit;border-radius:2px;padding:0 2px}
 .study-weak-list{margin-top:16px}.study-weak-list ol{padding-left:24px;max-height:420px;overflow:auto}.study-weak-list li{margin:6px 0;line-height:1.6}
+.study-result-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}
