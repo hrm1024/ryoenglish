@@ -662,8 +662,11 @@ export function Workspace() {
 
       {!active && <>
         <p className="score">{attempt.score} <span>/ {attempt.total}点</span></p>
-        <p>{attempt.status === "invalid" ? `無効 · ${attempt.invalid_reason}` : attempt.status === "review" ? `暫定結果 · 保留 ${attempt.pending}件`
-          : attempt.practice ? "完了" : attempt.passed ? "合格" : "不合格"}</p>
+        {attempt.status === "review" ? <div className="pending-result" role="status">
+          <strong>採点結果はまだ確定していません</strong>
+          <p>管理者の採点待ち：{attempt.pending}問。採点が完了するまでお待ちください。</p>
+        </div> : <p>{attempt.status === "invalid" ? `無効 · ${attempt.invalid_reason}`
+          : attempt.practice ? "完了" : attempt.passed ? "合格" : "不合格"}</p>}
         <p>○ {attempt.correct}　△ {attempt.partial}　× {attempt.wrong}</p>
         <form onSubmit={grade}>
           <div className="results">{attempt.questions.map((question) => <div className="result" key={question.index}>
@@ -674,7 +677,8 @@ export function Workspace() {
             </div>
             {role === "admin" && attempt.status !== "invalid" ? <label>判定<select name={String(question.number)} defaultValue={question.mark ?? ""}>
               <option value="">判定保留</option><option value="correct">○ 正解</option><option value="partial">△ 要復習</option><option value="wrong">× 不正解</option>
-            </select></label> : <p className={question.mark}>{question.mark ? markLabels[question.mark] : "判定保留"}</p>}
+            </select></label> : <p className={question.mark ?? "pending-grade"}>{question.mark ? markLabels[question.mark]
+              : "管理者が採点中です。結果の確定までお待ちください。"}</p>}
           </div>)}</div>
           {role === "admin" && attempt.status !== "invalid" && <button disabled={busy}>採点を保存</button>}
         </form>

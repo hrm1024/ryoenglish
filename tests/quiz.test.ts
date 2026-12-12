@@ -55,7 +55,7 @@ test("150問で105点が合格、△は加点、保留があれば合否確定�
   delete marks[150];
   assert.equal(tally(questions, marks).pending, 1);
   assert.equal(tally(questions, marks).passed, false);
-  assert.deepEqual([50, 75, 100, 150, 200].map(minutesFor), [9, 13, 17, 25, 34]);
+  assert.deepEqual([50, 75, 100, 150, 200].map(minutesFor), [13, 19, 25, 38, 50]);
 });
 
 test("予定日の境界は日本時間を使う", () => {

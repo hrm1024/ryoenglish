@@ -72,7 +72,7 @@ export function makeQuestions(entries: Entry[], pool: Entry[], practice: boolean
   });
 }
 
-export const minutesFor = (count: number) => Math.ceil(count * 10 / 60);
+export const minutesFor = (count: number) => Math.ceil(count * 15 / 60);
 
 export function tally(questions: Question[], marks: Record<string, Mark>) {
   const pending = questions.filter(({ number }) => !marks[number]).length;
