@@ -1,0 +1,96 @@
+export type Role = "admin" | "learner";
+export type Mark = "correct" | "partial" | "wrong";
+export type Entry = {
+  number: number; word: string; kana: string; answers: string[]; aliases: string[];
+  example: string; target: string; explanation: string; source: "sample" | "permitted";
+};
+export type Question = Entry & { options?: string[] };
+export type Assignment = { id: string; date: string; numbers: number[]; withdrawn: boolean };
+export type Attempt = {
+  id: string; learner: string; assignment: string; practice: boolean; attempt_number: number;
+  status: "active" | "review" | "final" | "invalid"; questions: Question[];
+  answers: Record<string, string>; marks: Record<string, Mark>; revision: number;
+  events: { kind: string; at: string }[]; deadline: string | null; started_at: string;
+  submitted_at: string | null; position: number; device: string | null; paused_at: string | null;
+  pause_remaining: number; pause_reason: string | null; invalid_reason: string | null;
+  grade_history: { at: string; admin: string; previous: Record<string, Mark>; marks: Record<string, Mark> }[];
+};
+
+export function normalize(value: string) {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/\s+/gu, "")
+    .replace(/[ァ-ヶ]/gu, (character) => String.fromCharCode(character.charCodeAt(0) - 96))
+    .replace(/[。．.]$/u, "");
+}
+
+export function exactMark(entry: Entry, value: string): Mark | undefined {
+  const answer = normalize(value);
+  if (!answer) return "wrong";
+  return [...entry.answers, ...entry.aliases].some((candidate) => normalize(candidate) === answer)
+    ? "correct" : undefined;
+}
+
+export function parseRanges(input: string) {
+  const parts = input.normalize("NFKC").trim().split(/[\s,、&+]+/u).filter(Boolean);
+  const numbers = new Set<number>();
+  for (const part of parts) {
+    const match = /^(\d{1,4})(?:[-〜～–](\d{1,4}))?$/u.exec(part);
+    if (!match) throw new Error("範囲は 101-200, 451-500 の形式で入力してください。");
+    const first = Number(match[1]);
+    const last = Number(match[2] ?? match[1]);
+    if (first < 1 || last > 2020 || first > last) throw new Error("番号は1〜2020の範囲を指定してください。");
+    for (let number = first; number <= last; number++) numbers.add(number);
+  }
+  if (!numbers.size) throw new Error("出題範囲を入力してください。");
+  return [...numbers].sort((left, right) => left - right);
+}
+
+function shuffle<T>(values: readonly T[]) {
+  const result = [...values];
+  for (let index = result.length - 1; index > 0; index--) {
+    const other = Math.floor(Math.random() * (index + 1));
+    [result[index], result[other]] = [result[other], result[index]];
+  }
+  return result;
+}
+
+export function makeQuestions(entries: Entry[], pool: Entry[], practice: boolean): Question[] {
+  return shuffle(entries).map((entry) => {
+    if (!practice) return entry;
+    const meanings = new Set([...entry.answers, ...entry.aliases].map(normalize));
+    const distractors = new Map<string, string>();
+    for (const other of shuffle(pool)) {
+      if (other.number === entry.number) continue;
+      if ([...other.answers, ...other.aliases].some((answer) => meanings.has(normalize(answer)))) continue;
+      const candidate = other.answers[0];
+      distractors.set(normalize(candidate), candidate);
+      if (distractors.size === 3) break;
+    }
+    if (distractors.size < 3) throw new Error(`番号 ${entry.number} の4択に異なる選択肢を3つ用意できません。`);
+    return { ...entry, options: shuffle([entry.answers[0], ...distractors.values()]) };
+  });
+}
+
+export const minutesFor = (count: number) => Math.ceil(count * 10 / 60);
+
+export function tally(questions: Question[], marks: Record<string, Mark>) {
+  const pending = questions.filter(({ number }) => !marks[number]).length;
+  const correct = questions.filter(({ number }) => marks[number] === "correct").length;
+  const partial = questions.filter(({ number }) => marks[number] === "partial").length;
+  const total = questions.length;
+  return {
+    total, pending, correct, partial, wrong: total - correct - partial - pending,
+    score: correct + partial, passed: pending === 0 && (correct + partial) * 100 >= total * 70,
+  };
+}
+
+export function report(attempt: Attempt) {
+  const { id, assignment, practice, attempt_number, status, started_at, submitted_at, invalid_reason } = attempt;
+  return {
+    id, assignment, practice, attempt_number, status, started_at, submitted_at, invalid_reason,
+    ...tally(attempt.questions, status === "active" && !practice ? {} : attempt.marks),
+  };
+}
+
+export function todayJst(date = new Date()) {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(date);
+}
