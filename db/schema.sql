@@ -1,0 +1,116 @@
+create table if not exists public.app_users (
+  id uuid primary key references auth.users on delete cascade,
+  role text not null check (role in ('admin', 'learner'))
+);
+
+create table if not exists public.entries (
+  number integer primary key check (number between 1 and 2020),
+  word text not null,
+  kana text not null default '',
+  answers text[] not null check (cardinality(answers) > 0),
+  aliases text[] not null default '{}',
+  example text not null default '',
+  target text not null default '',
+  explanation text not null default '',
+  source text not null check (source in ('sample', 'permitted'))
+);
+
+create table if not exists public.assignments (
+  id uuid primary key default gen_random_uuid(),
+  date date not null unique,
+  numbers integer[] not null check (cardinality(numbers) > 0),
+  withdrawn boolean not null default false
+);
+
+create table if not exists public.attempts (
+  id uuid primary key default gen_random_uuid(),
+  learner uuid not null references public.app_users(id),
+  assignment uuid not null references public.assignments(id),
+  practice boolean not null,
+  attempt_number integer not null check (attempt_number > 0),
+  status text not null check (status in ('active', 'review', 'final', 'invalid')),
+  questions jsonb not null,
+  answers jsonb not null default '{}',
+  marks jsonb not null default '{}',
+  events jsonb not null default '[]',
+  started_at timestamptz not null default clock_timestamp(),
+  deadline timestamptz,
+  submitted_at timestamptz,
+  position integer not null default 0,
+  revision integer not null default 0,
+  device uuid,
+  paused_at timestamptz,
+  pause_remaining integer not null default 120000,
+  pause_reason text,
+  invalid_reason text,
+  grade_history jsonb not null default '[]',
+  unique (learner, assignment, practice, attempt_number)
+);
+alter table public.attempts add column if not exists grade_history jsonb not null default '[]';
+
+create unique index if not exists one_live_exam on public.attempts(learner)
+  where status = 'active' and not practice;
+create unique index if not exists one_live_practice on public.attempts(learner, assignment)
+  where status = 'active' and practice;
+
+alter table public.app_users enable row level security;
+alter table public.entries enable row level security;
+alter table public.assignments enable row level security;
+alter table public.attempts enable row level security;
+revoke all on public.app_users, public.entries, public.assignments, public.attempts from anon, authenticated;
+grant select, insert, update, delete on public.app_users, public.entries, public.assignments, public.attempts to service_role;
+
+-- Compare-and-swap every update. Database time controls the answer cutoff.
+create or replace function public.update_attempt(
+  p_id uuid, p_revision integer, p_patch jsonb, p_before_deadline boolean default false
+) returns setof public.attempts language sql set search_path = '' as $$
+  update public.attempts as a set
+    answers = case when p_patch ? 'answers' then p_patch->'answers' else a.answers end,
+    marks = case when p_patch ? 'marks' then p_patch->'marks' else a.marks end,
+    events = case when p_patch ? 'events' then p_patch->'events' else a.events end,
+    position = case when p_patch ? 'position' then (p_patch->>'position')::integer else a.position end,
+    status = coalesce(p_patch->>'status', a.status),
+    submitted_at = case when p_patch ? 'submitted_at' then (p_patch->>'submitted_at')::timestamptz else a.submitted_at end,
+    paused_at = case when p_patch ? 'paused_at' then (p_patch->>'paused_at')::timestamptz else a.paused_at end,
+    pause_remaining = case when p_patch ? 'pause_remaining' then (p_patch->>'pause_remaining')::integer else a.pause_remaining end,
+    pause_reason = case when p_patch ? 'pause_reason' then p_patch->>'pause_reason' else a.pause_reason end,
+    device = case when p_patch ? 'device' then (p_patch->>'device')::uuid else a.device end,
+    deadline = case when p_patch ? 'deadline' then (p_patch->>'deadline')::timestamptz else a.deadline end,
+    invalid_reason = case when p_patch ? 'invalid_reason' then p_patch->>'invalid_reason' else a.invalid_reason end,
+    grade_history = case when p_patch ? 'grade_history' then p_patch->'grade_history' else a.grade_history end,
+    revision = a.revision + 1
+  where a.id = p_id and a.revision = p_revision
+    and (not p_before_deadline or (
+      a.status = 'active' and a.paused_at is null
+      and (a.deadline is null or a.deadline > clock_timestamp())
+    ))
+  returning a.*;
+$$;
+revoke all on function public.update_attempt(uuid,integer,jsonb,boolean) from public, anon, authenticated;
+grant execute on function public.update_attempt(uuid,integer,jsonb,boolean) to service_role;
+
+-- The browser and API also finalize expired attempts. This covers closed browsers.
+create or replace function public.finalize_expired_exams()
+returns void language sql set search_path = '' as $$
+  update public.attempts as a
+  set status = case when exists (
+      select from jsonb_array_elements(a.questions) as q
+      where coalesce(nullif(a.answers->>(q->>'number'),''),'') <> ''
+        and not (a.marks ? (q->>'number'))
+    ) then 'review' else 'final' end,
+    marks = a.marks || coalesce((
+      select jsonb_object_agg(q->>'number', 'wrong'::text)
+      from jsonb_array_elements(a.questions) as q
+      where coalesce(nullif(a.answers->>(q->>'number'),''),'') = ''
+    ), '{}'::jsonb),
+    submitted_at = a.deadline + coalesce(
+      least(a.pause_remaining * interval '1 millisecond', greatest(interval '0', clock_timestamp() - a.paused_at)),
+      interval '0'
+    ),
+    revision = a.revision + 1
+  where a.status = 'active' and not a.practice
+    and a.deadline + case when a.paused_at is null then interval '0'
+      else a.pause_remaining * interval '1 millisecond' end <= clock_timestamp();
+$$;
+revoke all on function public.finalize_expired_exams() from public, anon, authenticated;
+grant execute on function public.finalize_expired_exams() to service_role;

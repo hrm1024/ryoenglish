@@ -1,0 +1,15 @@
+node_modules/
+.next/
+.vercel/
+.env*
+!.env.example
+*.tsbuildinfo
+*.log
+draft.md
+参考資料.txt
+仕様書.md
+実装計画.md
+採点検証計画.md
+private/
+playwright-report/
+test-results/
