@@ -7,3 +7,4 @@ form{margin:0}label{display:block;font-weight:650;margin-bottom:12px}label.inlin
 .study-weak-list{margin-top:16px}.study-weak-list ol{padding-left:24px;max-height:420px;overflow:auto}.study-weak-list li{margin:6px 0;line-height:1.6}
 .study-result-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}
 .dictionary-list{display:grid;gap:12px;margin:16px 0}.dictionary-pages{display:flex;justify-content:center;align-items:center;gap:14px;margin:20px 0}
+.study-weak-list{padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:white;margin:0 0 18px}.study-weak-list summary{font-weight:700}
