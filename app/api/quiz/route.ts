@@ -23,6 +23,7 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("answer"), id: uuid, device: uuid, position: z.number().int().min(0), value: z.string().max(240) }),
   z.object({ action: z.literal("position"), id: uuid, device: uuid, position: z.number().int().min(0) }),
   z.object({ action: z.literal("submit"), id: uuid, device: uuid }),
+  z.object({ action: z.literal("abandon"), id: uuid, device: uuid }),
   z.object({ action: z.literal("event"), id: uuid, device: uuid, kind: z.enum(["tab-hidden", "fullscreen-exit", "camera-stop", "camera-resume", "offline", "online"]) }),
   z.object({ action: z.literal("pause"), id: uuid, paused: z.boolean() }),
   z.object({ action: z.literal("grade"), id: uuid, marks: z.record(z.string().regex(/^\d{1,4}$/), z.enum(["correct", "partial", "wrong"])) }),
@@ -266,6 +267,14 @@ export async function POST(request: NextRequest) {
     if (currentExam && currentExam.id !== attempt.id) throw new RequestError("記述テストの終了後にこの操作を利用できます。", 409);
     if (!attempt.practice && attempt.device !== input.device) throw new RequestError("開始したPCのタブで受験を続けてください。", 409);
     if (attempt.status !== "active") return json(detail(attempt, false));
+
+    if (input.action === "abandon") {
+      if (attempt.practice) throw new RequestError("単語トレーニングは中止できません。", 409);
+      return json(detail(await update(viewer, attempt, {
+        status: "invalid", invalid_reason: "学習者が中止", submitted_at: new Date().toISOString(),
+        paused_at: null, pause_reason: null, events: logEvent(attempt, "learner-abandon"),
+      }), false));
+    }
 
     if (input.action === "event") {
       if (attempt.practice) throw new RequestError("記述テストを選んでください。");

@@ -417,6 +417,29 @@ export function Workspace() {
     void load().catch((issue: Error) => setError(issue.message));
   }
 
+  async function abandonExam() {
+    if (!attempt || attempt.practice || !window.confirm("この記述式テストを中止しますか？保存済みの回答は無効となり、この受験は再開できません。受験履歴には中止記録が残ります。")) return;
+    const id = attempt.id;
+    await perform(async () => {
+      const result = await mutate({ action: "abandon", id });
+      if (result.status !== "invalid") {
+        show(result);
+        await load();
+        return;
+      }
+      stopCamera();
+      sessionStorage.removeItem("ryo-active");
+      draftRef.current = {};
+      setDrafts({});
+      saveDrafts(id, {});
+      if (document.fullscreenElement) await document.exitFullscreen();
+      setAttempt(null);
+      setCompleteSet(false);
+      setNotice("記述式テストを中止しました。受験履歴に無効記録を保存しました。");
+      await load();
+    });
+  }
+
   function practiceNext() {
     if ((index + 1) % 30 === 0) setCompleteSet(true);
     else setIndex(index + 1);
@@ -429,7 +452,7 @@ export function Workspace() {
     const timer = setTimeout(() => {
       if ((index + 1) % 30 === 0) setCompleteSet(true);
       else setIndex(index + 1);
-    }, 500);
+    }, 1000);
     return () => clearTimeout(timer);
   }, [active, feedback, index]);
 
@@ -477,7 +500,7 @@ export function Workspace() {
     ? Math.max(0, Math.ceil((attempt.deadline - attempt.now - Math.max(0, elapsed - attempt.pauseRemaining * Number(attempt.paused))) / 1000))
     : 0;
   const timeText = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-  const attemptLabels = (test: Summary) => test.practice ? "4択確認テスト" : `本番単語テスト 第${test.attempt_number}回`;
+  const attemptLabels = (test: Summary) => test.practice ? "単語トレーニング（４択問題のみ）" : `本番単語テスト 第${test.attempt_number}回`;
   const available = overview?.assignments.filter((assignment) => !assignment.withdrawn && assignment.date <= today) ?? [];
 
   return <main>
@@ -527,7 +550,7 @@ export function Workspace() {
               <h3>{describe(assignment.numbers)}</h3>
               <p>{assignment.numbers.length}語 · 記述 {minutesFor(assignment.numbers.length)}分</p></div>
             {role === "learner" && <div className="row">
-              <button disabled={busy} onClick={() => void begin(assignment, true)}>4択確認テスト</button>
+              <button disabled={busy} onClick={() => void begin(assignment, true)}>単語トレーニング（４択問題のみ）</button>
               <button className="secondary" disabled={busy} onClick={() => setConfirm(assignment)}>記述式テスト</button>
             </div>}
           </div>)}
@@ -558,6 +581,7 @@ export function Workspace() {
           {attempt.practice && ` · ${attempt.score}点 · セット ${Math.floor(index / 30) + 1} / ${Math.ceil(attempt.total / 30)}`}</p>}</div>
         {active && !attempt.practice && <strong className="timer" aria-label="残り時間">{timeText}</strong>}
         {!running && <button className="quiet" onClick={closeDetail}>ホームへ</button>}
+        {active && !attempt.practice && role === "learner" && <button className="quiet" disabled={busy} onClick={() => void abandonExam()}>中止してホーム画面に戻る（解いたデータは破棄されます）</button>}
       </div>
       {active && !attempt.practice && <p className="muted">タイマー停止枠 残り {Math.max(0, Math.ceil((attempt.pauseRemaining - (attempt.paused ? elapsed : 0)) / 1000))}秒</p>}
       {active && role === "admin" && <><p>{attempt.paused ? "一時停止中" : "受験中"}</p>
