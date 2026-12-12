@@ -1,11 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { createQuiz, previewTraining, shuffle, type StudyMode, type StudySource, type StudyState, type StudyWord } from "../lib/study";
+import { createQuiz, previewTraining, shuffle, splitIntoBatches, type StudyBatchSize, type StudyMode, type StudySource, type StudyState, type StudyWord } from "../lib/study";
 
-type Pace = 5 | 10 | 15 | 20;
 type Preview = { requested: number[]; missing: number[]; words: StudyWord[]; sourceLabel: string };
-type Saved = { id: string; mode: StudyMode; source: StudySource; scope_numbers: number[]; batch_size: Pace; status: "active" | "complete"; updated_at: string };
+type Saved = { id: string; mode: StudyMode; source: StudySource; scope_numbers: number[]; batch_size: StudyBatchSize; status: "active" | "complete"; updated_at: string };
 type Current = { id: string; revision: number; state: StudyState };
 const pct = (correct: number, total: number) => total ? `${Math.round(correct * 100 / total)}%` : "—";
 function ranges(numbers: number[]) {
@@ -55,7 +54,7 @@ function WordCard({ word }: { word: StudyWord }) {
 export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () => void }) {
   const [source, setSource] = useState<StudySource>(mode === "weak" ? "weak" : "today");
   const [range, setRange] = useState("");
-  const [pace, setPace] = useState<Pace>(5);
+  const [pace, setPace] = useState<StudyBatchSize>(5);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [saved, setSaved] = useState<Saved[]>([]);
   const [current, setCurrent] = useState<Current | null>(null);
@@ -81,7 +80,7 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
   useEffect(() => {
     let cancelled = false;
     void Promise.resolve().then(() => {
-      try { const savedPace = localStorage.getItem("ryo-study-batch-size"); if (["5", "10", "15", "20"].includes(savedPace ?? "")) setPace(Number(savedPace) as Pace); } catch { /* Keep the default pace. */ }
+      try { const savedPace = localStorage.getItem(mode === "quiz-only" ? "ryo-quiz-batch-size" : "ryo-study-batch-size"); if ((mode === "quiz-only" ? ["5", "10", "20", "30", "50", "100"] : ["5", "10", "15", "20"]).includes(savedPace ?? "")) setPace(Number(savedPace) as StudyBatchSize); } catch { /* Keep the default pace. */ }
     }).then(async () => {
       const response = await fetch("/api/learning?sessions=1", { cache: "no-store" }); const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "保存済み学習を読み込めませんでした。");
@@ -110,7 +109,7 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
       const body = await response.json(); if (!response.ok) throw new Error(body.error ?? "学習を開始できませんでした。");
       const created = { id: body.id, revision: body.revision, state: body.state as StudyState };
       setCurrent(created); setSaved((items) => [{ id: created.id, mode, source, scope_numbers: created.state.words.map((word) => word.number), batch_size: created.state.batchSize, status: "active", updated_at: new Date().toISOString() }, ...items]);
-      try { localStorage.setItem("ryo-study-batch-size", String(pace)); } catch { /* Pace is saved in the DB session. */ }
+      try { localStorage.setItem(mode === "quiz-only" ? "ryo-quiz-batch-size" : "ryo-study-batch-size", String(pace)); } catch { /* Pace is saved in the DB session. */ }
     } catch (issue) { setError((issue as Error).message); }
     finally { setBusy(false); }
   }
@@ -130,6 +129,10 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
     const now = state.batches[state.batchIndex]; const numbers = state.batchIndex ? [...state.batches[state.batchIndex - 1], ...now] : now;
     try { await persist({ ...state, stage: "mini-quiz", quiz: createQuiz(state, "mini", numbers) }); } catch (issue) { setError((issue as Error).message); }
   }
+  async function beginQuizOnlyBatch() {
+    if (!state) return;
+    try { await persist({ ...state, stage: "quiz-only-quiz", quiz: createQuiz(state, "quiz-only", state.batches[state.batchIndex]) }); } catch (issue) { setError((issue as Error).message); }
+  }
   async function choose(value: string) {
     if (!state?.quiz || !qItem || qResponse) return;
     const word = words.get(qItem.number); if (!word) return;
@@ -137,7 +140,7 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
     const next = { ...state, quiz: { ...state.quiz, responses: [...state.quiz.responses, { number: word.number, selected: value, correct }] },
       wrongNumbers: correct || state.wrongNumbers.includes(word.number) ? state.wrongNumbers : [...state.wrongNumbers, word.number].sort((a, b) => a - b),
       wrongCounts: correct ? state.wrongCounts : { ...state.wrongCounts, [word.number]: (state.wrongCounts[String(word.number)] ?? 0) + 1 } };
-    if (q.kind === "mini") { next.miniCorrect += Number(correct); next.miniTotal++; }
+    if (q.kind === "mini" || q.kind === "quiz-only") { next.miniCorrect += Number(correct); next.miniTotal++; }
     else if (q.kind === "full") { next.fullCorrect += Number(correct); next.fullTotal++; next.fullPosition++; next.fullSegmentCorrect += Number(correct); next.fullSegmentTotal++; if (!correct) { if (!next.fullWrongNumbers.includes(word.number)) next.fullWrongNumbers.push(word.number); if (!next.fullSegmentWrong.includes(word.number)) next.fullSegmentWrong.push(word.number); } }
     else if (q.kind === "weak") { next.weakCorrect += Number(correct); next.weakTotal++; if (!correct && !next.weakMisses.includes(word.number)) next.weakMisses.push(word.number); }
     else { next.miniReviewCorrect = (next.miniReviewCorrect ?? 0) + Number(correct); next.miniReviewTotal = (next.miniReviewTotal ?? 0) + 1; if (!correct && !(next.miniReviewMisses ?? []).includes(word.number)) next.miniReviewMisses = [...(next.miniReviewMisses ?? []), word.number]; }
@@ -153,6 +156,11 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
       await persist({ ...state, stage: "mini-result", quiz: null, miniResults: [...state.miniResults, result], coveredNumbers: [...new Set([...state.coveredNumbers, ...currentBatch])].sort((a, b) => a - b) });
     } else if (q?.kind === "full") await persist({ ...state, stage: "full-segment-result", quiz: null });
     else if (q?.kind === "mini-review") await persist({ ...state, stage: "mini-review-result", quiz: null });
+    else if (q?.kind === "quiz-only") {
+      const responses = state.quiz.responses; const currentBatch = state.batches[state.batchIndex];
+      const result = { batch: state.batchIndex + 1, correct: responses.filter((item) => item.correct).length, total: state.quiz.questions.length, wrongNumbers: [...new Set(responses.filter((item) => !item.correct).map((item) => item.number))] };
+      await persist({ ...state, stage: "quiz-only-result", quiz: null, miniResults: [...state.miniResults, result], coveredNumbers: [...new Set([...state.coveredNumbers, ...currentBatch])].sort((a, b) => a - b) });
+    }
     else {
       const misses = [...new Set(state.weakMisses)];
       await persist(misses.length ? { ...state, stage: "weak-review", quiz: null, weakQueue: misses, weakMisses: [], weakRound: state.weakRound + 1 } : { ...state, stage: "complete", quiz: null, weakQueue: [], completedAt: Date.now() });
@@ -166,13 +174,17 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
     const elapsed = Math.max(0, Math.ceil(((state.completedAt ?? state.startedAt) - state.startedAt) / 60_000));
     const cardList = (numbers: number[]) => <div className="study-words">{numbers.map((number) => { const item = words.get(number); return item ? <WordCard key={number} word={item} /> : null; })}</div>;
     return <section className="card study-trainer">
-      <div className="test-head"><div><h2>{state.mode === "weak" ? "苦手を克服する" : "単語トレーニング"}</h2><p className="muted">{state.source === "range" ? ranges(state.words.map((item) => item.number)) : `${state.sourceLabel} · ${ranges(state.words.map((item) => item.number))}`} · {state.words.length}語</p></div><button className="quiet" onClick={onClose}>ホームに戻る</button></div>
+      <div className="test-head"><div><h2>{state.mode === "weak" ? "苦手を克服する" : state.mode === "quiz-only" ? "単語トレーニング（4択問題）" : "単語トレーニング"}</h2><p className="muted">{state.source === "range" ? ranges(state.words.map((item) => item.number)) : `${state.sourceLabel} · ${ranges(state.words.map((item) => item.number))}`} · {state.words.length}語</p></div><button className="quiet" onClick={onClose}>ホームに戻る</button></div>
       {error && <p className="alert" role="alert">{error}</p>}{busy && <p className="muted" role="status">保存中…</p>}
 
       {state.stage === "learn" && <><p className="study-progress">新規学習 {state.coveredNumbers.length}/{state.words.length}語 · セット {state.batchIndex + 1}/{state.batches.length} · {state.batchSize}語ずつ</p><progress max={state.words.length} value={state.coveredNumbers.length} />
         {cardList(state.batches[state.batchIndex] ?? [])}<button disabled={busy} onClick={() => void beginMini()}>テスト開始</button></>}
 
-      {q && word && qItem && <><p className="study-progress">{q.kind === "mini" ? `小テスト ${state.batchIndex + 1}/${state.batches.length}` : q.kind === "full" ? `総復習 ${state.fullPosition + 1}/${state.words.length}` : q.kind === "mini-review" ? `間違えた問題の復習 ${q.index + 1}/${q.questions.length}` : `苦手復習 ${state.weakRound + 1}周目 · ${q.index + 1}/${q.questions.length}`}</p><progress max={q.questions.length} value={q.index + Number(Boolean(qResponse))} />
+      {state.stage === "quiz-only-ready" && <><h3>4択トレーニング開始</h3><p>全{state.words.length}語からランダムに出題します。1セット{state.batchSize}問、全{state.batches.length}セットです。</p><button disabled={busy} onClick={() => void beginQuizOnlyBatch()}>{Math.min(state.batchSize, state.words.length)}問を始める</button></>}
+
+      {state.stage === "quiz-only-result" && <><h3>4択トレーニング結果 · {state.batchIndex + 1}/{state.batches.length}セット</h3><p className="score">{state.miniResults.at(-1)?.correct ?? 0}<span> / {state.miniResults.at(-1)?.total ?? 0}問正解</span></p><p>累積 {state.miniCorrect}/{state.miniTotal}問 · {pct(state.miniCorrect, state.miniTotal)}</p>{state.miniResults.at(-1)?.wrongNumbers.length ? <><p>今回間違えた単語</p>{cardList(state.miniResults.at(-1)!.wrongNumbers)}</> : <p>このセットは全問正解です。</p>}<button disabled={busy} onClick={() => void (async () => { if (state.batchIndex + 1 < state.batches.length) await persist({ ...state, batchIndex: state.batchIndex + 1, stage: "quiz-only-ready" }); else await persist({ ...state, stage: "complete", completedAt: Date.now() }); })()}>{state.batchIndex + 1 < state.batches.length ? `次の${Math.min(state.batchSize, state.words.length - state.coveredNumbers.length)}問へ` : "トレーニング完了"}</button></>}
+
+      {q && word && qItem && <><p className="study-progress">{q.kind === "mini" ? `小テスト ${state.batchIndex + 1}/${state.batches.length}` : q.kind === "full" ? `総復習 ${state.fullPosition + 1}/${state.words.length}` : q.kind === "mini-review" ? `間違えた問題の復習 ${q.index + 1}/${q.questions.length}` : q.kind === "quiz-only" ? `4択問題 ${state.batchIndex + 1}/${state.batches.length}セット · ${q.index + 1}/${q.questions.length}` : `苦手復習 ${state.weakRound + 1}周目 · ${q.index + 1}/${q.questions.length}`}</p><progress max={q.questions.length} value={q.index + Number(Boolean(qResponse))} />
         <div className="study-quiz-word"><span className="muted">単語帳 #{word.number}</span><h3>{word.word}</h3><p className="kana">{word.kana}{word.ipa ? ` · /${word.ipa}/` : ""}</p><p className="study-example">{word.example ? emphasize(word.example, englishTarget(word.word, word.example)) : "例文未登録"}</p></div><p>意味を選んでください。</p>
         <div className="study-options">{qItem.choices.map((choice) => { const chosen = qResponse?.selected === choice; return <button key={choice} className={qResponse ? chosen ? qResponse.correct ? "good" : "bad" : "secondary" : "secondary"} disabled={Boolean(qResponse) || busy} onClick={() => void choose(choice)}>{choice}</button>; })}</div>
         {qResponse && <div className={qResponse.correct ? "study-feedback good" : "study-feedback bad"}><strong>{qResponse.correct ? "正解" : "不正解"}</strong>{!qResponse.correct && <div><p>正しい意味：{word.answers.join("、")}</p><p>例文の日本語訳：{word.example_translation ? emphasize(word.example_translation, word.contextual_meaning ?? "") : "未登録"}</p></div>}<button disabled={busy} onClick={() => void advanceQuiz()}>{q.index + 1 === q.questions.length ? "結果を見る" : "次へ"}</button></div>}
@@ -190,21 +202,25 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
 
       {state.stage === "weak-review" && <><h3>苦手単語の確認 · {state.weakQueue.length}語</h3><p>過去に間違えた語の意味と覚え方を見直してからテストします。</p>{cardList(state.weakQueue)}<button disabled={busy || !state.weakQueue.length} onClick={() => void persist({ ...state, stage: "weak-quiz", quiz: createQuiz(state, "weak", state.weakQueue), weakMisses: [] })}>{state.weakQueue.length ? "苦手単語テスト開始" : "対象なし"}</button></>}
 
-      {state.stage === "complete" && <><h3>トレーニング完了</h3><p>範囲 {state.sourceLabel} · {ranges(state.words.map((item) => item.number))}</p><p>学習語数 {state.coveredNumbers.length || state.words.length}/{state.words.length}</p>{state.mode === "memorize" && <><p>小テスト累積 {state.miniCorrect}/{state.miniTotal} · {pct(state.miniCorrect, state.miniTotal)}</p><p>総復習 {state.fullCorrect}/{state.fullTotal} · {pct(state.fullCorrect, state.fullTotal)}</p></>}<p>苦手復習 {state.weakTotal ? `${state.weakCorrect}/${state.weakTotal} · ${pct(state.weakCorrect, state.weakTotal)}` : "誤答なし"}</p><p>一度でも誤答 {state.wrongNumbers.length}語 · 延べ誤答 {totalWrong}回</p>{cardList(state.wrongNumbers)}<p>学習時間 約{elapsed}分 · 4択練習の完了は記述式の定着判定とは別です。</p><button className="quiet" onClick={onClose}>ホームに戻る</button></>}
+      {state.stage === "complete" && <><h3>トレーニング完了</h3><p>範囲 {state.sourceLabel} · {ranges(state.words.map((item) => item.number))}</p><p>学習語数 {state.coveredNumbers.length || state.words.length}/{state.words.length}</p>{state.mode === "memorize" && <><p>小テスト累積 {state.miniCorrect}/{state.miniTotal} · {pct(state.miniCorrect, state.miniTotal)}</p><p>総復習 {state.fullCorrect}/{state.fullTotal} · {pct(state.fullCorrect, state.fullTotal)}</p></>}{state.mode === "quiz-only" && <p>4択問題累積 {state.miniCorrect}/{state.miniTotal}問 · {pct(state.miniCorrect, state.miniTotal)}</p>}{state.mode !== "quiz-only" && <p>苦手復習 {state.weakTotal ? `${state.weakCorrect}/${state.weakTotal} · ${pct(state.weakCorrect, state.weakTotal)}` : "誤答なし"}</p>}<p>一度でも誤答 {state.wrongNumbers.length}語 · 延べ誤答 {totalWrong}回</p>{cardList(state.wrongNumbers)}<p>学習時間 約{elapsed}分 · 4択練習の完了は記述式の定着判定とは別です。</p><button className="quiet" onClick={onClose}>ホームに戻る</button></>}
     </section>;
   }
 
-  const plan = preview ? previewTraining(preview.words.length, pace) : null;
+  const studyPace = pace === 5 || pace === 10 || pace === 15 ? pace : 20;
+  const plan = preview ? previewTraining(preview.words.length, studyPace) : null;
+  const quizOnlyBatches = preview ? splitIntoBatches(preview.words.map((word) => word.number), pace) : [];
   return <section className="card study-trainer">
-    <div className="test-head"><div><h2>{mode === "weak" ? "苦手を克服する" : "単語トレーニング"}</h2><p className="muted">{mode === "weak" ? "過去の誤答を確認し、正解できるまで繰り返します。" : "解説・暗記と、直近2セットの小テストを繰り返します。"}</p></div><button className="quiet" onClick={onClose}>ホームに戻る</button></div>
+    <div className="test-head"><div><h2>{mode === "weak" ? "苦手を克服する" : mode === "quiz-only" ? "単語トレーニング（4択問題）" : "単語トレーニング"}</h2><p className="muted">{mode === "weak" ? "過去の誤答を確認し、正解できるまで繰り返します。" : mode === "quiz-only" ? "選んだ範囲からランダムに4択問題を出題します。" : "解説・暗記と、直近2セットの小テストを繰り返します。"}</p></div><button className="quiet" onClick={onClose}>ホームに戻る</button></div>
     {error && <p className="alert" role="alert">{error}</p>}
     {saved.length > 0 && <section className="study-resumable"><h3>保存済みトレーニング</h3>{saved.slice(0, 1).map((item) => <div className="history" key={item.id}><span>{ranges(item.scope_numbers)} · {item.scope_numbers.length}語 · {item.batch_size}語ずつ · {item.status === "complete" ? "完了" : "進行中"}</span><button className="secondary" disabled={busy} onClick={() => void resume(item.id)}>{item.status === "complete" ? "結果を見る" : "途中から再開"}</button></div>)}</section>}
-    {mode === "memorize" ? <form onSubmit={(event) => { event.preventDefault(); if (preview && !preview.missing.length) void start(); }}>
+    {mode !== "weak" ? <form onSubmit={(event) => { event.preventDefault(); if (preview && !preview.missing.length) void start(); }}>
       <label>学習範囲<select value={source} onChange={(event) => { setSource(event.target.value as StudySource); setPreview(null); }}><option value="today">今日の学習範囲（初期選択）</option><option value="range">任意の番号範囲</option><option value="weak">苦手単語</option><option value="unlearned">未学習単語</option></select></label>
       {source === "range" && <label>単語帳番号（例：201-300, 451-500）<input value={range} onChange={(event) => { setRange(event.target.value); setPreview(null); }} placeholder="201-300, 451-500" /></label>}
-      <label>1セットで覚える単語数<select value={pace} onChange={(event) => { const value = Number(event.target.value) as Pace; setPace(value); try { localStorage.setItem("ryo-study-batch-size", String(value)); } catch { /* Session stores this setting. */ } }}><option value={5}>5語ずつ：じっくり覚える</option><option value={10}>10語ずつ：標準ペース</option><option value={15}>15語ずつ：スピード重視</option><option value={20}>20語ずつ：まとめて覚える</option></select></label>
+      <label>{mode === "quiz-only" ? "1セットに連続して出題する問題数" : "1セットで覚える単語数"}<select value={pace} onChange={(event) => { const value = Number(event.target.value) as StudyBatchSize; setPace(value); try { localStorage.setItem(mode === "quiz-only" ? "ryo-quiz-batch-size" : "ryo-study-batch-size", String(value)); } catch { /* Session stores this setting. */ } }}>
+        {(mode === "quiz-only" ? [5, 10, 20, 30, 50, 100] : [5, 10, 15, 20]).map((value) => <option key={value} value={value}>{value}問ずつ</option>)}
+      </select></label>
       <button type="button" className="secondary" disabled={busy || (source === "range" && !range.trim())} onClick={() => void fetchPreview(source, range)}>範囲を確認</button>
-      {preview && <div className="study-preview"><h3>開始前の確認</h3><p>範囲：{source === "range" ? ranges(preview.requested) : `${preview.sourceLabel} · ${ranges(preview.requested)}`}</p><p>合計語数 {preview.words.length}語 · セット数 {plan?.batchCount}</p><p>小テスト合計 {plan?.quizQuestions}問 · 全範囲総復習 {plan?.finalReviewQuestions}問</p>{preview.missing.length > 0 && <p className="alert">未登録番号：{preview.missing.join("、")}</p>}{preview.words.length > 0 && !preview.missing.length && <button disabled={busy}>学習を開始する</button>}</div>}
+      {preview && <div className="study-preview"><h3>開始前の確認</h3><p>範囲：{source === "range" ? ranges(preview.requested) : `${preview.sourceLabel} · ${ranges(preview.requested)}`}</p><p>合計語数 {preview.words.length}語 · セット数 {mode === "quiz-only" ? quizOnlyBatches.length : plan?.batchCount}</p>{mode === "quiz-only" ? <p>4択問題 {preview.words.length}問を、1セット{pace}問ずつランダムに出題します。</p> : <><p>小テスト合計 {plan?.quizQuestions}問 · 全範囲総復習 {plan?.finalReviewQuestions}問</p></>}{preview.missing.length > 0 && <p className="alert">未登録番号：{preview.missing.join("、")}</p>}{preview.words.length > 0 && !preview.missing.length && <button disabled={busy}>{mode === "quiz-only" ? "4択トレーニングを開始" : "学習を開始する"}</button>}</div>}
     </form> : <div className="study-preview">{preview && <><h3>苦手単語の確認</h3><p>対象 {preview.words.length}語 · {ranges(preview.words.map((word) => word.number))}</p>{preview.words.length === 0 ? <p className="muted">復習対象の単語はまだありません。</p> : <><button disabled={busy} onClick={() => void start()}>苦手復習を開始する</button><details className="study-weak-list"><summary>苦手単語一覧（{preview.words.length}語）</summary><ol>{preview.words.map((word) => <li key={word.number}>#{word.number} <strong>{word.word}</strong>{word.kana ? ` · ${word.kana}` : ""} — {word.answers.join("、")}</li>)}</ol></details></>}</>}</div>}
     {busy && <p role="status">準備しています…</p>}
   </section>;

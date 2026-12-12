@@ -28,3 +28,23 @@ test("小テストは直近対象のみを重複なく1問ずつランダム化�
   const recentTwo = createQuiz(state, "mini", [...state.batches[0], ...state.batches[1]]);
   assert.equal(recentTwo.questions.length, 10);
 });
+
+test("4択のみトレーニングは指定した問題数で範囲をランダム分割し全語を一度ずつ含める", () => {
+  const words: StudyWord[] = Array.from({ length: 51 }, (_, index) => ({
+    number: index + 101, word: `word-${index}`, page: 1, kana: "", ipa: "", part_of_speech: "",
+    answers: [`meaning-${index}`], aliases: [], example: "", target: "", explanation: "",
+    example_translation: "", study_explanation: "", memory_hint: "",
+  } as StudyWord));
+  const distractors = Object.fromEntries(words.map((word) => [String(word.number), words.filter((other) => other.number !== word.number).map((other) => other.answers[0])]));
+  for (const size of [5, 10, 20, 30, 50, 100] as const) {
+    const state = createStudyState({ mode: "quiz-only", source: "range", sourceLabel: "101-151", batchSize: size, words, distractors });
+    const flattened = state.batches.flat();
+    assert.equal(state.stage, "quiz-only-ready");
+    assert.deepEqual([...flattened].sort((a, b) => a - b), words.map((word) => word.number));
+    assert.equal(state.batches[0].length, Math.min(size, words.length));
+    assert.ok(state.batches.every((batch, index) => index < state.batches.length - 1 || batch.length <= size));
+    const quiz = createQuiz(state, "quiz-only", state.batches[0]);
+    assert.equal(quiz.questions.length, Math.min(size, words.length));
+    assert.ok(quiz.questions.every((question) => question.choices.length === 4));
+  }
+});

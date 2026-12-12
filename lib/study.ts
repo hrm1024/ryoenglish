@@ -1,13 +1,14 @@
 import type { Entry } from "./quiz";
 
-export type StudyMode = "memorize" | "weak";
+export type StudyMode = "memorize" | "weak" | "quiz-only";
+export type StudyBatchSize = 5 | 10 | 15 | 20 | 30 | 50 | 100;
 export type StudySource = "today" | "range" | "weak" | "unlearned";
-export type StudyStage = "learn" | "mini-quiz" | "mini-result" | "full-ready" | "full-quiz" | "full-segment-result" | "full-result" | "weak-review" | "weak-quiz" | "mini-review" | "mini-review-result" | "complete";
+export type StudyStage = "learn" | "mini-quiz" | "mini-result" | "full-ready" | "full-quiz" | "full-segment-result" | "full-result" | "weak-review" | "weak-quiz" | "mini-review" | "mini-review-result" | "quiz-only-quiz" | "quiz-only-result" | "quiz-only-ready" | "complete";
 export type StudyWord = Pick<Entry,
   "number" | "page" | "word" | "kana" | "ipa" | "part_of_speech" | "answers" |
   "example" | "target" | "example_translation" | "contextual_meaning" | "explanation" | "study_explanation" | "memory_hint"
 >;
-export type QuizKind = "mini" | "full" | "weak" | "mini-review";
+export type QuizKind = "mini" | "full" | "weak" | "mini-review" | "quiz-only";
 export type QuizResponse = { number: number; selected: string; correct: boolean };
 export type StudyQuiz = {
   kind: QuizKind;
@@ -21,7 +22,7 @@ export type StudyState = {
   mode: StudyMode;
   source: StudySource;
   sourceLabel: string;
-  batchSize: 5 | 10 | 15 | 20;
+  batchSize: StudyBatchSize;
   words: StudyWord[];
   batches: number[][];
   distractors: Record<string, string[]>;
@@ -90,16 +91,17 @@ export function createQuiz(state: StudyState, kind: QuizKind, numbers: number[])
 }
 
 export function createStudyState(input: {
-  mode: StudyMode; source: StudySource; sourceLabel: string; batchSize: 5 | 10 | 15 | 20;
+  mode: StudyMode; source: StudySource; sourceLabel: string; batchSize: StudyBatchSize;
   words: StudyWord[]; distractors: Record<string, string[]>;
 }): StudyState {
   const numbers = input.words.map((word) => word.number).sort((left, right) => left - right);
-  const batches = splitIntoBatches(numbers, input.batchSize);
+  const orderedNumbers = input.mode === "quiz-only" ? shuffle(numbers) : numbers;
+  const batches = splitIntoBatches(orderedNumbers, input.batchSize);
   return {
     version: 1, mode: input.mode, source: input.source, sourceLabel: input.sourceLabel,
     batchSize: input.batchSize, words: [...input.words].sort((a, b) => a.number - b.number),
     batches, distractors: input.distractors, batchIndex: 0,
-    stage: input.mode === "weak" ? "weak-review" : "learn", quiz: null,
+    stage: input.mode === "weak" ? "weak-review" : input.mode === "quiz-only" ? "quiz-only-ready" : "learn", quiz: null,
     miniCorrect: 0, miniTotal: 0, miniResults: [], fullOrder: [], fullCorrect: 0, fullTotal: 0,
     fullWrongNumbers: [], fullPosition: 0, fullSegmentCorrect: 0, fullSegmentTotal: 0,
     fullSegmentWrong: [], wrongCounts: {}, wrongNumbers: [], miniReviewCorrect: 0,

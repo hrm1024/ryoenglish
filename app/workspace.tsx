@@ -553,6 +553,7 @@ export function Workspace() {
       </div>}
       {role === "learner" && <section className="card"><h2>学習モード</h2><p>目的に合わせてトレーニングを選べます。暗記トレーニングは受験履歴と分けて保存します。</p><div className="row">
         <button disabled={busy} onClick={() => setStudyMode("memorize")}>単語トレーニング</button>
+        <button className="secondary" disabled={busy} onClick={() => setStudyMode("quiz-only")}>単語トレーニング（4択問題）</button>
         <button className="secondary" disabled={busy} onClick={() => setStudyMode("weak")}>苦手を克服する</button>
       </div></section>}
       <section className="card"><h2>{role === "learner" ? "テスト予定・学習範囲" : "テスト予定"}</h2>
