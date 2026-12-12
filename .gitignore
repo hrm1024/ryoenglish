@@ -13,3 +13,6 @@ draft.md
 private/
 playwright-report/
 test-results/
+next-env.d.ts
+# Generated locally by Next.js if no project AGENTS.md is supplied.
+AGENTS.md
