@@ -5,3 +5,4 @@ draft.md
 採点検証計画.md
 private/
 .env*
+tests/

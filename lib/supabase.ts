@@ -53,7 +53,9 @@ export function json(data: unknown, status = 200) {
 }
 
 export function sameOrigin(request: NextRequest) {
-  const expected = process.env.APP_ORIGIN ?? request.nextUrl.origin;
+  const host = request.headers.get("host");
+  const expected = process.env.APP_ORIGIN
+    ?? (host ? `${request.nextUrl.protocol}//${host}` : request.nextUrl.origin);
   if (request.headers.get("origin") !== expected) throw new RequestError("このアクセス元は許可されていません。", 403);
   if (!request.headers.get("content-type")?.startsWith("application/json")) {
     throw new RequestError("入力形式が正しくありません。", 415);

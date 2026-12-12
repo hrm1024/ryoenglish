@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+
+const origin = process.env.RYO_CHECK_URL ?? "http://127.0.0.1:3012";
+const date = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(new Date());
+let cookie = "";
+
+async function request(path, input, expected = 200) {
+  const response = await fetch(origin + path, {
+    method: input === undefined ? "GET" : "POST",
+    headers: { origin, cookie, ...(input === undefined ? {} : { "Content-Type": "application/json" }) },
+    body: JSON.stringify(input),
+  });
+  const result = await response.json();
+  const cookies = response.headers.getSetCookie();
+  if (cookies.length) cookie = cookies.map((line) => line.split(";")[0]).join("; ");
+  assert.equal(response.status, expected, JSON.stringify(result));
+  return result;
+}
+
+const login = async (role) => {
+  cookie = "";
+  await request("/api/auth", { email: `${role}@example.test`, password: "sample-password" });
+  assert.deepEqual(await request("/api/auth"), { role });
+};
+const quiz = (input, status) => request("/api/quiz", input, status);
+const data = JSON.parse(await readFile("private/sample-150.json", "utf8"));
+assert.equal(data.length, 150);
+await quiz(undefined, 401);
+await login("admin");
+assert.equal((await quiz({ action: "import", entries: data, source: "sample" })).imported, 150);
+assert.deepEqual((await quiz({ action: "assignment", date, range: "101-104" })).missing, []);
+const { assignments } = await quiz();
+const assignment = assignments[0].id;
+
+await login("learner");
+await quiz({ action: "assignment", date, range: "101" }, 403);
+const device = randomUUID();
+const practice = await quiz({ action: "start", assignment, practice: true, device });
+assert.ok(practice.questions.every((question) => question.options.length === 4 && !question.expected));
+for (const question of practice.questions) {
+  const entry = data.find((sample) => sample.word === question.word);
+  const result = await quiz({ action: "answer", id: practice.id, device, position: question.index, value: entry.answers[0] });
+  assert.equal(result.questions[question.index].mark, "correct");
+}
+assert.equal((await request(`/api/quiz?id=${practice.id}`)).score, 4);
+
+const written = await quiz({ action: "start", assignment, practice: false, device, camera: true });
+assert.ok(written.questions.every((question) => !question.number && !question.expected && !question.options));
+await request(`/api/quiz?id=${practice.id}`, undefined, 409);
+await request(`/api/quiz?id=${written.id}&device=${randomUUID()}`, undefined, 409);
+const first = await quiz({ action: "answer", id: written.id, device, position: 0, value: "採点待ちの回答" });
+assert.equal(first.score, 0);
+const review = await quiz({ action: "submit", id: written.id, device });
+assert.equal(review.status, "review");
+assert.equal(review.pending, 1);
+assert.equal(review.questions[0].expected, undefined);
+
+await login("admin");
+const number = review.questions[0].number;
+const graded = await quiz({ action: "grade", id: written.id, marks: { [number]: "correct" } });
+assert.equal(graded.status, "final");
+assert.equal(graded.score, 1);
+assert.equal(graded.passed, false);
+
+await login("learner");
+const retry = await quiz({ action: "start", assignment, practice: false, device, camera: true });
+assert.equal(retry.attempt_number, 2);
+for (const question of retry.questions) {
+  const entry = data.find((sample) => sample.word === question.word);
+  await quiz({ action: "answer", id: retry.id, device, position: question.index, value: entry.answers[0] });
+}
+const result = await quiz({ action: "submit", id: retry.id, device });
+assert.equal(result.status, "final");
+assert.equal(result.score, 4);
+assert.equal(result.passed, true);
+console.log("HTTP確認成功：権限、150語登録、4択、記述の自動・手動採点、不合格と再受験、自動確定");
