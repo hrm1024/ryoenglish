@@ -33,6 +33,8 @@ JSON配列の各要素に `number`（1〜2020）、`word`、`answers`（日本�
 
 - `npm run lint`、`npm run typecheck`、`npm test`、`npm run build` を実行します。
 - Vercel Hobbyでこのリポジトリを取り込み、Productionに上記3つの環境変数を設定します。環境変数は `NEXT_PUBLIC_` 付きにしません。プレビューには本番DBのキーを設定しません。
+- Vercel MarketplaceのSupabase連携で作成する場合はFreeプランとProductionだけへの接続を確認します。初期化を自動化する場合、接続値を格納したプロジェクト外の環境ファイルを `node --env-file PATH scripts/setup-production.mjs` に渡します。環境変数 `RYO_CONFIRM_FREE_PROJECT` には専用Freeプロジェクトのホスト名を設定します。`RYO_LOAD_SAMPLE=1` で自作データを追加できます。生成されたアカウント情報はユーザーのローカル領域に保存されます。
+- ブラウザー画面は `npm run dev -- --hostname 127.0.0.1 --port 3012` で起動し、別端末のターミナルで `node scripts/check-browser.mjs` を実行すると、模擬APIと模擬カメラで一巡を確認できます。本番のDB・認証・カメラは別途確認します。
 - 本番URLで管理者・学習者を切り替えて操作し、学習者から管理者機能を利用できないこと、記述受験中の応答に正解が含まれないこと、終了後にカメラが停止することを確認します。
 - 定期的にDBを暗号化して保管し、別の検証環境で復元を確認します。サービスの障害時は購入済みの紙の教材で継続し、復旧後に必要な記録を反映します。
 

@@ -30,6 +30,7 @@
     "@types/react-dom": "^19.3.0",
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.5.1",
+    "postgres": "^4.3.0",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3"
   }

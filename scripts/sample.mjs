@@ -18,8 +18,9 @@ const nouns = [
 const numbers = [...Array.from({ length: 100 }, (_, i) => 101 + i), ...Array.from({ length: 50 }, (_, i) => 451 + i)];
 const entries = adjectives.flatMap(([adj, adjKana, meaning]) => nouns.map(([noun, nounKana, translation, alias]) => {
   const word = `${adj} ${noun}`;
+  const article = adj !== "useful" && /^[aeiou]/.test(adj) ? "an" : "a";
   return { word, kana: `${adjKana} ${nounKana}`, answers: [`${meaning}${translation}`],
-    aliases: alias ? [`${meaning}${alias}`] : [], example: `She picked ${/^[aeiou]/.test(adj) ? "an" : "a"} ${word} for the show.`,
+    aliases: alias ? [`${meaning}${alias}`] : [], example: `She picked ${article} ${word} for the show.`,
     target: word, explanation: `${adj}は「${meaning}」、${noun}は「${translation}」です。` };
 })).map((entry, index) => ({ number: numbers[index], ...entry }));
 
