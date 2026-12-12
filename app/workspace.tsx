@@ -5,6 +5,7 @@ import type { FormEvent } from "react";
 import { minutesFor, todayJst, type Assignment, type Mark, type Role } from "../lib/quiz";
 import type { StudyMode } from "../lib/study";
 import { StudyTrainer } from "./study-trainer";
+import { VocabDictionary } from "./vocab-dictionary";
 
 type Summary = {
   id: string; assignment: string; practice: boolean; attempt_number: number;
@@ -113,6 +114,7 @@ export function Workspace() {
   const [notice, setNotice] = useState("");
   const [confirm, setConfirm] = useState<Assignment | null>(null);
   const [studyMode, setStudyMode] = useState<StudyMode | null>(null);
+  const [dictionaryOpen, setDictionaryOpen] = useState(false);
   const [completeSet, setCompleteSet] = useState(false);
   const [today, setToday] = useState("2026-12-12");
   const stream = useRef<MediaStream | null>(null);
@@ -535,6 +537,8 @@ export function Workspace() {
 
     {role === "learner" && !attempt && studyMode
       ? <StudyTrainer key={studyMode} mode={studyMode} onClose={() => setStudyMode(null)} />
+      : role === "learner" && !attempt && dictionaryOpen
+        ? <VocabDictionary onClose={() => setDictionaryOpen(false)} />
       : role && !attempt && <>
       <Countdown />
       {role === "admin" && <div className="grid">
@@ -555,6 +559,7 @@ export function Workspace() {
         <button disabled={busy} onClick={() => setStudyMode("memorize")}>単語トレーニング</button>
         <button className="secondary" disabled={busy} onClick={() => setStudyMode("quiz-only")}>単語トレーニング（4択問題）</button>
         <button className="secondary" disabled={busy} onClick={() => setStudyMode("weak")}>苦手を克服する</button>
+        <button className="secondary" disabled={busy} onClick={() => setDictionaryOpen(true)}>単語一覧（1〜500）</button>
       </div></section>}
       <section className="card"><h2>{role === "learner" ? "テスト予定・学習範囲" : "テスト予定"}</h2>
         {(role === "admin" ? overview?.assignments ?? [] : available).map((assignment) =>
@@ -564,7 +569,6 @@ export function Workspace() {
               <p>{assignment.numbers.length}語 · 記述 {minutesFor(assignment.numbers.length)}分</p></div>
             {assignment.date > today && role === "learner" && <p className="muted">本番テストは{assignment.date}から受験できます。暗記トレーニングは今日から使えます。</p>}
             {role === "learner" && <div className="row">
-              <button disabled={busy || assignment.date > today} onClick={() => void begin(assignment, true)}>単語トレーニング（4択問題のみ）</button>
               <button className="secondary" disabled={busy || assignment.date > today} onClick={() => setConfirm(assignment)}>本番記述式テスト</button>
             </div>}
           </div>)}
