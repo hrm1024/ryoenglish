@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
-import { todayJst, type Assignment, type Entry } from "../../../lib/quiz";
+import { type Assignment, type Entry } from "../../../lib/quiz";
 import { failure, identity, json, RequestError } from "../../../lib/supabase";
 
 const uuid = z.uuid();
@@ -16,8 +16,8 @@ export async function GET(request: NextRequest) {
       .from("assignments").select("*").eq("id", id).maybeSingle();
     if (assignmentError) throw new RequestError("テスト範囲を読み込めませんでした。", 503);
     const assignment = assignmentData as Assignment | null;
-    if (!assignment || assignment.withdrawn || assignment.date > todayJst()) {
-      throw new RequestError("この範囲はまだ学習できません。", 404);
+    if (!assignment || assignment.withdrawn) {
+      throw new RequestError("この学習範囲は利用できません。", 404);
     }
 
     const { data, error } = await viewer.db.from("entries").select("number,page,word,kana,answers")

@@ -506,7 +506,7 @@ export function Workspace() {
     : 0;
   const timeText = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   const attemptLabels = (test: Summary) => test.practice ? "単語トレーニング（４択問題のみ）" : `本番単語テスト 第${test.attempt_number}回`;
-  const available = overview?.assignments.filter((assignment) => !assignment.withdrawn && assignment.date <= today) ?? [];
+  const available = overview?.assignments.filter((assignment) => !assignment.withdrawn) ?? [];
 
   return <main>
     <header className="site-header"><div className="brand">Ryo <span>English</span></div>
@@ -550,16 +550,17 @@ export function Workspace() {
           <button disabled={busy}>予定を保存</button>
         </form></section>
       </div>}
-      <section className="card"><h2>{role === "learner" ? "受験できるテスト" : "テスト予定"}</h2>
+      <section className="card"><h2>{role === "learner" ? "テスト予定・学習範囲" : "テスト予定"}</h2>
         {(role === "admin" ? overview?.assignments ?? [] : available).map((assignment) =>
           <div className="schedule" key={assignment.id}>
             <div><span className="muted">{assignment.date}{assignment.withdrawn ? " · 取り下げ済み" : ""}</span>
               <h3>{describe(assignment.numbers)}</h3>
               <p>{assignment.numbers.length}語 · 記述 {minutesFor(assignment.numbers.length)}分</p></div>
+            {assignment.date > today && role === "learner" && <p className="muted">本番テストは{assignment.date}から受験できます。暗記トレーニングは今日から使えます。</p>}
             {role === "learner" && <div className="row">
               <button className="secondary" disabled={busy} onClick={() => setStudyAssignment(assignment)}>単語トレーニング（暗記）</button>
-              <button disabled={busy} onClick={() => void begin(assignment, true)}>単語トレーニング（４択問題のみ）</button>
-              <button className="secondary" disabled={busy} onClick={() => setConfirm(assignment)}>記述式テスト</button>
+              <button disabled={busy || assignment.date > today} onClick={() => void begin(assignment, true)}>単語トレーニング（４択問題のみ）</button>
+              <button className="secondary" disabled={busy || assignment.date > today} onClick={() => setConfirm(assignment)}>記述式テスト</button>
             </div>}
           </div>)}
         {(role === "learner" ? !available.length : !overview?.assignments.length) && <p className="muted">受験できる予定はまだありません。</p>}
