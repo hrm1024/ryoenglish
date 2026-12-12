@@ -665,14 +665,20 @@ export function Workspace() {
         {attempt.status === "review" ? <div className="pending-result" role="status">
           <strong>採点結果はまだ確定していません</strong>
           <p>管理者の採点待ち：{attempt.pending}問。採点が完了するまでお待ちください。</p>
+          <p>明確に正解と判断できない回答は、誤判定を避けるため保留にしています。</p>
         </div> : <p>{attempt.status === "invalid" ? `無効 · ${attempt.invalid_reason}`
           : attempt.practice ? "完了" : attempt.passed ? "合格" : "不合格"}</p>}
         <p>○ {attempt.correct}　△ {attempt.partial}　× {attempt.wrong}</p>
         <form onSubmit={grade}>
           <div className="results">{attempt.questions.map((question) => <div className="result" key={question.index}>
             <div><strong>#{question.number}　{question.word}</strong> <span className="muted">{question.kana}</span>{question.page && <span className="muted"> · p.{question.page}</span>}
-              <p>回答 {question.answer || "未回答"}</p>
-              {(question.mark || role === "admin") && <p>正答 {question.expected?.join("、")}</p>}
+              {attempt.status === "review" && !question.mark && role !== "admin" ? <div className="answer-comparison">
+                <p><strong>あなたの回答</strong>{question.answer || "未回答"}</p>
+                <p><strong>正解候補</strong>{question.expected?.join("、") || "登録なし"}</p>
+              </div> : <>
+                <p>回答 {question.answer || "未回答"}</p>
+                {(question.mark || role === "admin") && <p>正答 {question.expected?.join("、")}</p>}
+              </>}
               {question.explanation && (question.mark || role === "admin") && <p className="muted">{question.explanation}</p>}
             </div>
             {role === "admin" && attempt.status !== "invalid" ? <label>判定<select name={String(question.number)} defaultValue={question.mark ?? ""}>
