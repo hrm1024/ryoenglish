@@ -108,7 +108,7 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
       const response = await fetch("/api/learning", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "start", mode, source, range, batchSize: pace }) });
       const body = await response.json(); if (!response.ok) throw new Error(body.error ?? "学習を開始できませんでした。");
       const created = { id: body.id, revision: body.revision, state: body.state as StudyState };
-      setCurrent(created); setSaved((items) => [{ id: created.id, mode, source, scope_numbers: created.state.words.map((word) => word.number), batch_size: created.state.batchSize, status: "active", updated_at: new Date().toISOString() }, ...items]);
+      setCurrent(created); setSaved((items) => [{ id: created.id, mode, source, scope_numbers: created.state.words.map((word) => word.number), batch_size: created.state.batchSize, status: "active", updated_at: new Date().toISOString() }, ...items.filter((item) => item.mode !== mode)]);
       try { const paceKey = mode === "quiz-only" ? "ryo-quiz-batch-size" : mode === "weak" ? "ryo-weak-batch-size" : "ryo-study-batch-size"; localStorage.setItem(paceKey, String(pace)); } catch { /* Pace is saved in the DB session. */ }
     } catch (issue) { setError((issue as Error).message); }
     finally { setBusy(false); }
@@ -218,10 +218,11 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
   const studyPace = pace === 5 || pace === 10 || pace === 15 ? pace : 20;
   const plan = preview ? previewTraining(preview.words.length, studyPace) : null;
   const quizOnlyBatches = preview ? splitIntoBatches(preview.words.map((word) => word.number), pace) : [];
+  const previousForMode = saved.find((item) => item.mode === mode);
   return <section className="card study-trainer">
     <div className="test-head"><div><h2>{mode === "weak" ? "苦手を克服する" : mode === "quiz-only" ? "単語トレーニング（4択問題）" : "単語トレーニング"}</h2><p className="muted">{mode === "weak" ? "過去の誤答を確認し、正解できるまで繰り返します。" : mode === "quiz-only" ? "選んだ範囲からランダムに4択問題を出題します。" : "解説・暗記と、直近2セットの小テストを繰り返します。"}</p></div><button className="quiet" onClick={onClose}>ホームに戻る</button></div>
     {error && <p className="alert" role="alert">{error}</p>}
-    {saved.length > 0 && <section className="study-resumable"><h3>保存済みトレーニング</h3>{saved.slice(0, 1).map((item) => <div className="history" key={item.id}><span>{ranges(item.scope_numbers)} · {item.scope_numbers.length}語 · {item.batch_size}語ずつ · {item.status === "complete" ? "完了" : "進行中"}</span><button className="secondary" disabled={busy} onClick={() => void resume(item.id)}>{item.status === "complete" ? "結果を見る" : "途中から再開"}</button></div>)}</section>}
+    {previousForMode && <section className="study-resumable"><h3>このモードの前回の記録</h3><div className="history" key={previousForMode.id}><span>{ranges(previousForMode.scope_numbers)} · {previousForMode.scope_numbers.length}語 · {previousForMode.batch_size}{mode === "quiz-only" ? "問" : "語"}ずつ · {previousForMode.status === "complete" ? "完了" : "進行中"}</span><button className="secondary" disabled={busy} onClick={() => void resume(previousForMode.id)}>{previousForMode.status === "complete" ? "結果を見る" : "途中から再開"}</button></div></section>}
     {mode !== "weak" ? <form onSubmit={(event) => { event.preventDefault(); if (preview && !preview.missing.length) void start(); }}>
       <label>学習範囲<select value={source} onChange={(event) => { setSource(event.target.value as StudySource); setPreview(null); }}><option value="today">今日の学習範囲（初期選択）</option><option value="range">任意の番号範囲</option><option value="weak">苦手単語</option><option value="unlearned">未学習単語</option></select></label>
       {source === "range" && <label>単語帳番号（例：201-300, 451-500）<input value={range} onChange={(event) => { setRange(event.target.value); setPreview(null); }} placeholder="201-300, 451-500" /></label>}

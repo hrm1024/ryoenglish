@@ -577,7 +577,7 @@ export function Workspace() {
       {confirm && <section className="card consent">
         <h2>記述式テストの開始確認</h2>
         <p>{describe(confirm.numbers)}・{confirm.numbers.length}問・制限時間 {minutesFor(confirm.numbers.length)}分</p>
-        <p>PCのカメラを起動し、離脱・全画面解除・カメラの停止時刻を記録します。終了後にカメラを停止します。</p>
+        <p>受験中の取り組み状況を確認するため、テスト中はカメラを起動します。テスト画面から離れた場合や全画面表示を解除した場合も、状況確認用の履歴として記録します。カメラはテスト終了後に停止します。</p>
         <p>採点結果の確定を待たずに、何度でも再受験できます。途中で中止することもできますが、その回は無効になり、受験履歴に記録が残ります。中止した回は再開できず、再受験は最初からになります。</p>
         <div className="row"><button disabled={busy} onClick={() => void begin(confirm, false)}>同意してカメラを起動</button>
           <button className="secondary" onClick={() => setConfirm(null)}>キャンセル</button></div>

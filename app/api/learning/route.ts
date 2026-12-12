@@ -110,16 +110,22 @@ export async function GET(request: NextRequest) {
       return json(data);
     }
     if (request.nextUrl.searchParams.has("sessions")) {
-      const { data, error } = await viewer.db.from("learning_sessions").select("id,mode,source,scope_numbers,batch_size,status,revision,started_at,updated_at")
+      const { data, error } = await viewer.db.from("learning_sessions").select("id,mode,source,scope_numbers,batch_size,status,revision,started_at,updated_at,state")
         .eq("learner", viewer.id).order("updated_at", { ascending: false }).limit(1000);
       if (error) throw new RequestError("再開可能な学習を読み込めませんでした。", 503);
-      let latest = data?.[0] ? [data[0]] : [];
-      if (data?.[0]) {
-        const { data: latestState, error: stateError } = await viewer.db.from("learning_sessions").select("state").eq("id", data[0].id).eq("learner", viewer.id).single();
-        if (stateError) throw new RequestError("再開可能な学習の設定を読み込めませんでした。", 503);
-        latest = [{ ...data[0], mode: latestState.state?.mode ?? data[0].mode, batch_size: latestState.state?.batchSize ?? data[0].batch_size }];
+      const newestByMode = new Map<string, NonNullable<typeof data>[number]>();
+      for (const session of data ?? []) {
+        const storedMode = (session.state as { mode?: string } | null)?.mode;
+        const mode = storedMode === "weak" || storedMode === "quiz-only" ? storedMode : session.mode === "weak" ? "weak" : "memorize";
+        if (!newestByMode.has(mode)) newestByMode.set(mode, session);
       }
-      const olderIds = (data ?? []).slice(1).map((session) => session.id);
+      const keptIds = new Set([...newestByMode.values()].map((session) => session.id));
+      const latest = [...newestByMode.entries()].map(([mode, session]) => ({
+        ...session,
+        mode,
+        batch_size: (session.state as { batchSize?: number } | null)?.batchSize ?? session.batch_size,
+      }));
+      const olderIds = (data ?? []).filter((session) => !keptIds.has(session.id)).map((session) => session.id);
       if (olderIds.length) {
         const { error: deleteError } = await viewer.db.from("learning_sessions").delete().eq("learner", viewer.id).in("id", olderIds);
         if (deleteError) throw new RequestError("古いトレーニング履歴を整理できませんでした。", 503);
@@ -165,7 +171,19 @@ export async function POST(request: NextRequest) {
         status: "active", state, covered_numbers: [], miss_counts: {},
       }).select("id,revision,state").single();
       if (error) throw new RequestError("学習セッションを開始できませんでした。DB移行を確認してください。", 503);
-      const { error: pruneError } = await viewer.db.from("learning_sessions").delete().eq("learner", viewer.id).neq("id", data.id);
+      const { data: sessions, error: sessionsError } = await viewer.db.from("learning_sessions").select("id,mode,state")
+        .eq("learner", viewer.id).order("updated_at", { ascending: false }).limit(1000);
+      if (sessionsError) throw new RequestError("以前のトレーニング履歴を読み込めませんでした。", 503);
+      const newestByMode = new Map<string, string>();
+      for (const session of sessions ?? []) {
+        const storedMode = (session.state as { mode?: string } | null)?.mode;
+        const mode = storedMode === "weak" || storedMode === "quiz-only" ? storedMode : session.mode === "weak" ? "weak" : "memorize";
+        if (!newestByMode.has(mode)) newestByMode.set(mode, session.id);
+      }
+      const olderIds = (sessions ?? []).filter((session) => ![...newestByMode.values()].includes(session.id)).map((session) => session.id);
+      const { error: pruneError } = olderIds.length
+        ? await viewer.db.from("learning_sessions").delete().eq("learner", viewer.id).in("id", olderIds)
+        : { error: null };
       if (pruneError) throw new RequestError("以前のトレーニング履歴を整理できませんでした。", 503);
       return json(data, 201);
     }
