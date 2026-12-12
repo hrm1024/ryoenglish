@@ -25,14 +25,10 @@ function WordCard({ word }: { word: StudyWord }) {
     <h3>{word.word}</h3><p className="kana">{word.kana}{word.ipa ? ` · /${word.ipa}/` : ""}</p>
     <button type="button" className="secondary study-audio" onClick={speak}>🔊 発音を聞く</button>{message && <p role="status">{message}</p>}
     <dl className="study-details">
-      <dt>品詞</dt><dd>{word.part_of_speech || <span className="muted">未登録</span>}</dd>
       <dt>日本語の意味</dt><dd>{word.answers.join("、")}</dd>
       <dt>原本の例文</dt><dd>{word.example || <span className="muted">未登録</span>}</dd>
       <dt>例文の日本語訳</dt><dd>{word.example_translation || <span className="muted">未登録</span>}</dd>
     </dl>
-    <div className="study-supplement"><p><strong>覚えやすい解説</strong><br />{word.study_explanation || <span className="muted">補助解説は未登録です。内容を推測していません。</span>}</p>
-      <p><strong>覚え方・記憶のヒント</strong><br />{word.memory_hint || <span className="muted">記憶のヒントは未登録です。</span>}</p></div>
-    {word.explanation && <p className="muted"><strong>登録データの補足：</strong>{word.explanation}</p>}
   </article>;
 }
 
@@ -148,7 +144,7 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
     const elapsed = Math.max(0, Math.ceil(((state.completedAt ?? state.startedAt) - state.startedAt) / 60_000));
     const cardList = (numbers: number[]) => <div className="study-words">{numbers.map((number) => { const item = words.get(number); return item ? <WordCard key={number} word={item} /> : null; })}</div>;
     return <section className="card study-trainer">
-      <div className="test-head"><div><h2>{state.mode === "weak" ? "苦手を克服する" : "単語を覚える"}</h2><p className="muted">{state.sourceLabel} · {ranges(state.words.map((item) => item.number))} · {state.words.length}語</p></div><button className="quiet" onClick={onClose}>ホームに戻る</button></div>
+      <div className="test-head"><div><h2>{state.mode === "weak" ? "苦手を克服する" : "単語を覚える"}</h2><p className="muted">{state.source === "range" ? ranges(state.words.map((item) => item.number)) : `${state.sourceLabel} · ${ranges(state.words.map((item) => item.number))}`} · {state.words.length}語</p></div><button className="quiet" onClick={onClose}>ホームに戻る</button></div>
       {error && <p className="alert" role="alert">{error}</p>}{busy && <p className="muted" role="status">保存中…</p>}
 
       {state.stage === "learn" && <><p className="study-progress">新規学習 {state.coveredNumbers.length}/{state.words.length}語 · セット {state.batchIndex + 1}/{state.batches.length} · {state.batchSize}語ずつ</p><progress max={state.words.length} value={state.coveredNumbers.length} />
@@ -157,7 +153,7 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
       {q && word && qItem && <><p className="study-progress">{q.kind === "mini" ? `小テスト ${state.batchIndex + 1}/${state.batches.length}` : q.kind === "full" ? `総復習 ${state.fullPosition + 1}/${state.words.length}` : `苦手復習 ${state.weakRound + 1}周目 · ${q.index + 1}/${q.questions.length}`}</p><progress max={q.questions.length} value={q.index + Number(Boolean(qResponse))} />
         <div className="study-quiz-word"><span className="muted">単語帳 #{word.number}</span><h3>{word.word}</h3><p className="kana">{word.kana}</p></div><p>意味を選んでください。</p>
         <div className="study-options">{qItem.choices.map((choice) => { const chosen = qResponse?.selected === choice; return <button key={choice} className={qResponse ? chosen ? qResponse.correct ? "good" : "bad" : "secondary" : "secondary"} disabled={Boolean(qResponse) || busy} onClick={() => void choose(choice)}>{choice}</button>; })}</div>
-        {qResponse && <div className={qResponse.correct ? "study-feedback good" : "study-feedback bad"}><strong>{qResponse.correct ? "正解" : "不正解"}</strong>{!qResponse.correct && <><p>正しい意味：{word.answers.join("、")}</p><p>{word.study_explanation || word.memory_hint || "補助解説は未登録です。"}</p></>}<button disabled={busy} onClick={() => void advanceQuiz()}>{q.index + 1 === q.questions.length ? "結果を見る" : "次へ"}</button></div>}
+        {qResponse && <div className={qResponse.correct ? "study-feedback good" : "study-feedback bad"}><strong>{qResponse.correct ? "正解" : "不正解"}</strong>{!qResponse.correct && <p>正しい意味：{word.answers.join("、")}</p>}<button disabled={busy} onClick={() => void advanceQuiz()}>{q.index + 1 === q.questions.length ? "結果を見る" : "次へ"}</button></div>}
       </>}
 
       {state.stage === "mini-result" && latest && <><h3>小テスト結果</h3><p className="score">{latest.correct}<span> / {latest.total}問 · {pct(latest.correct, latest.total)}</span></p><p>累積 {state.miniCorrect}/{state.miniTotal}問 · {pct(state.miniCorrect, state.miniTotal)}</p><p>今回の誤答 {latest.wrongNumbers.length}語 · 累積誤答 {state.wrongNumbers.length}語 / 延べ{totalWrong}回</p><p>全範囲進捗 {state.coveredNumbers.length}/{state.words.length}語 · 残り新規 {state.words.length - state.coveredNumbers.length}語</p>{cardList(latest.wrongNumbers)}<button disabled={busy} onClick={() => void (async () => { if (state.batchIndex + 1 < state.batches.length) await persist({ ...state, batchIndex: state.batchIndex + 1, stage: "learn" }); else await persist({ ...state, fullOrder: shuffle(state.words.map((item) => item.number)), fullPosition: 0, stage: "full-ready" }); })()}>{state.batchIndex + 1 < state.batches.length ? `次の${state.batchSize}語を覚える` : "全範囲の総復習へ"}</button></>}
@@ -184,7 +180,7 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
       {source === "range" && <label>単語帳番号（例：201-300, 451-500）<input value={range} onChange={(event) => { setRange(event.target.value); setPreview(null); }} placeholder="201-300, 451-500" /></label>}
       <label>1セットで覚える単語数<select value={pace} onChange={(event) => { const value = Number(event.target.value) as Pace; setPace(value); try { localStorage.setItem("ryo-study-batch-size", String(value)); } catch { /* Session stores this setting. */ } }}><option value={5}>5語ずつ：じっくり覚える</option><option value={10}>10語ずつ：標準ペース</option><option value={15}>15語ずつ：スピード重視</option><option value={20}>20語ずつ：まとめて覚える</option></select></label>
       <button type="button" className="secondary" disabled={busy || (source === "range" && !range.trim())} onClick={() => void fetchPreview(source, range)}>範囲を確認</button>
-      {preview && <div className="study-preview"><h3>開始前の確認</h3><p>範囲：{preview.sourceLabel} · {ranges(preview.requested)}</p><p>合計語数 {preview.words.length}語 · セット数 {plan?.batchCount}</p><p>小テスト合計 {plan?.quizQuestions}問 · 全範囲総復習 {plan?.finalReviewQuestions}問</p>{preview.missing.length > 0 && <p className="alert">未登録番号：{preview.missing.join("、")}</p>}{preview.words.length > 0 && !preview.missing.length && <button disabled={busy}>学習を開始する</button>}</div>}
+      {preview && <div className="study-preview"><h3>開始前の確認</h3><p>範囲：{source === "range" ? ranges(preview.requested) : `${preview.sourceLabel} · ${ranges(preview.requested)}`}</p><p>合計語数 {preview.words.length}語 · セット数 {plan?.batchCount}</p><p>小テスト合計 {plan?.quizQuestions}問 · 全範囲総復習 {plan?.finalReviewQuestions}問</p>{preview.missing.length > 0 && <p className="alert">未登録番号：{preview.missing.join("、")}</p>}{preview.words.length > 0 && !preview.missing.length && <button disabled={busy}>学習を開始する</button>}</div>}
     </form> : <div className="study-preview">{preview && <><h3>苦手単語の確認</h3><p>対象 {preview.words.length}語 · {ranges(preview.words.map((word) => word.number))}</p>{preview.words.length === 0 ? <p className="muted">復習対象の単語はまだありません。</p> : <button disabled={busy} onClick={() => void start()}>苦手復習を開始する</button>}</>}</div>}
     {busy && <p role="status">準備しています…</p>}
   </section>;
