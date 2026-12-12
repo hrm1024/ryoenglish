@@ -556,7 +556,7 @@ export function Workspace() {
         </form></section>
       </div>}
       {role === "learner" && <section className="card"><h2>学習モード</h2><p>目的に合わせてトレーニングを選べます。暗記トレーニングは受験履歴と分けて保存します。</p><div className="row">
-        <button disabled={busy} onClick={() => setStudyMode("memorize")}>単語トレーニング</button>
+        <button className="secondary" disabled={busy} onClick={() => setStudyMode("memorize")}>単語トレーニング</button>
         <button className="secondary" disabled={busy} onClick={() => setStudyMode("quiz-only")}>単語トレーニング(4択問題のみ)</button>
         <button className="secondary" disabled={busy} onClick={() => setStudyMode("weak")}>苦手を克服する</button>
         <button className="secondary" disabled={busy} onClick={() => setDictionaryOpen(true)}>単語一覧</button>
@@ -566,18 +566,19 @@ export function Workspace() {
           <div className="schedule" key={assignment.id}>
             <div><span className="muted">{assignment.date}{assignment.withdrawn ? " · 取り下げ済み" : ""}</span>
               <h3>{describe(assignment.numbers)}</h3>
-              <p>{assignment.numbers.length}語 · 記述 {minutesFor(assignment.numbers.length)}分</p></div>
+              <p>{assignment.numbers.length}語 · 記述式・制限時間 {minutesFor(assignment.numbers.length)}分</p></div>
             {assignment.date > today && role === "learner" && <p className="muted">本番テストは{assignment.date}から受験できます。暗記トレーニングは今日から使えます。</p>}
             {role === "learner" && <div className="row">
-              <button className="secondary" disabled={busy || assignment.date > today} onClick={() => setConfirm(assignment)}>本番記述式テスト</button>
+              <button className="secondary" disabled={busy || assignment.date > today} onClick={() => setConfirm(assignment)}>テストを受ける</button>
             </div>}
           </div>)}
         {(role === "learner" ? !available.length : !overview?.assignments.length) && <p className="muted">受験できる予定はまだありません。</p>}
       </section>
       {confirm && <section className="card consent">
         <h2>記述式テストの開始確認</h2>
-        <p>{describe(confirm.numbers)}・{confirm.numbers.length}問・{minutesFor(confirm.numbers.length)}分</p>
+        <p>{describe(confirm.numbers)}・{confirm.numbers.length}問・制限時間 {minutesFor(confirm.numbers.length)}分</p>
         <p>PCのカメラを起動し、離脱・全画面解除・カメラの停止時刻を記録します。終了後にカメラを停止します。</p>
+        <p>採点結果の確定を待たずに、何度でも再受験できます。途中で中止することもできますが、その回は無効になり、受験履歴に記録が残ります。中止した回は再開できず、再受験は最初からになります。</p>
         <div className="row"><button disabled={busy} onClick={() => void begin(confirm, false)}>同意してカメラを起動</button>
           <button className="secondary" onClick={() => setConfirm(null)}>キャンセル</button></div>
       </section>}
