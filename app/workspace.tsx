@@ -362,7 +362,7 @@ export function Workspace() {
   async function begin(assignment: Assignment, practice: boolean) {
     await perform(async () => {
       const existing = overview?.attempts.find((item) => item.status === "active" && !item.practice);
-      if (!practice && existing) throw new Error("ホームの受験履歴から進行中の記述テストを再開してください。");
+      if (!practice && existing) throw new Error("進行中の記述式テストがあります。受験履歴から「中止して無効にする」を選んでください。");
       if (!practice) {
         if (/Android|iPhone|iPad|iPod|Mobile/u.test(navigator.userAgent)) throw new Error("記述式テストはPCから受けてください。");
         void document.documentElement.requestFullscreen?.().catch(() => {});
@@ -417,24 +417,26 @@ export function Workspace() {
     void load().catch((issue: Error) => setError(issue.message));
   }
 
-  async function abandonExam() {
-    if (!attempt || attempt.practice || !window.confirm("この記述式テストを中止しますか？保存済みの回答は無効となり、この受験は再開できません。受験履歴には中止記録が残ります。")) return;
-    const id = attempt.id;
+  async function abandonExam(id = attempt?.id) {
+    const target = id === attempt?.id ? attempt : overview?.attempts.find((item) => item.id === id);
+    if (!id || !target || target.practice || !window.confirm("この記述式テストを中止しますか？保存済みの回答は無効となり、この受験は再開できません。受験履歴には中止記録が残ります。")) return;
     await perform(async () => {
       const result = await mutate({ action: "abandon", id });
       if (result.status !== "invalid") {
-        show(result);
+        if (attempt?.id === id) show(result);
         await load();
         return;
       }
-      stopCamera();
-      sessionStorage.removeItem("ryo-active");
-      draftRef.current = {};
-      setDrafts({});
+      if (sessionStorage.getItem("ryo-active") === id) sessionStorage.removeItem("ryo-active");
+      if (attempt?.id === id) {
+        stopCamera();
+        draftRef.current = {};
+        setDrafts({});
+        if (document.fullscreenElement) await document.exitFullscreen();
+        setAttempt(null);
+        setCompleteSet(false);
+      }
       saveDrafts(id, {});
-      if (document.fullscreenElement) await document.exitFullscreen();
-      setAttempt(null);
-      setCompleteSet(false);
       setNotice("記述式テストを中止しました。受験履歴に無効記録を保存しました。");
       await load();
     });
@@ -568,7 +570,9 @@ export function Workspace() {
           <div><strong>{attemptLabels(test)}</strong> <span className="muted">{test.started_at.slice(0, 10)}</span>
             <p>{test.status === "active" ? "受験中" : test.status === "invalid" ? "無効" :
               `${test.score} / ${test.total}点 · ${test.status === "review" ? `保留 ${test.pending}件` : test.practice ? "完了" : test.passed ? "合格" : "不合格"}`}</p></div>
-          <button className="secondary" disabled={busy} onClick={() => void open(test.id)}>{test.status === "active" && role === "learner" ? "途中から再開" : "詳細"}</button>
+          {test.status === "active" && role === "learner" && !test.practice
+            ? <button className="secondary" disabled={busy} onClick={() => void abandonExam(test.id)}>中止して無効にする</button>
+            : <button className="secondary" disabled={busy} onClick={() => void open(test.id)}>{test.status === "active" && role === "learner" ? "途中から再開" : "詳細"}</button>}
         </div>)}
         {!overview?.attempts.length && <p className="muted">受験履歴はまだありません。</p>}
       </section>

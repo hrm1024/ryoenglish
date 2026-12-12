@@ -265,7 +265,9 @@ export async function POST(request: NextRequest) {
     }
     const currentExam = await activeExam(viewer);
     if (currentExam && currentExam.id !== attempt.id) throw new RequestError("記述テストの終了後にこの操作を利用できます。", 409);
-    if (!attempt.practice && attempt.device !== input.device) throw new RequestError("開始したPCのタブで受験を続けてください。", 409);
+    if (!attempt.practice && attempt.device !== input.device && input.action !== "abandon") {
+      throw new RequestError("開始したPCのタブで受験を続けてください。", 409);
+    }
     if (attempt.status !== "active") return json(detail(attempt, false));
 
     if (input.action === "abandon") {
