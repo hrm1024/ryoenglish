@@ -126,7 +126,6 @@ async function start(viewer: Viewer, input: Extract<Action, { action: "start" }>
   const latest = previous as Attempt | null;
   if (latest?.status === "active") return detail(latest, false);
   if (!input.practice && latest && latest.status !== "invalid") {
-    if (latest.status === "review") throw new RequestError("採点が確定したあとに再受験できます。", 409);
     if (report(latest).passed) throw new RequestError("この予定のテストは合格済みです。", 409);
   }
   const all = await entries(viewer);
