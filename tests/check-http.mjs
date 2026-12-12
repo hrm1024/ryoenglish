@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 
 const origin = process.env.RYO_CHECK_URL ?? "http://127.0.0.1:3012";
 const date = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(new Date());
@@ -25,20 +24,28 @@ const login = async (role) => {
   assert.deepEqual(await request("/api/auth"), { role });
 };
 const quiz = (input, status) => request("/api/quiz", input, status);
-const data = JSON.parse(await readFile("private/sample-150.json", "utf8"));
-assert.equal(data.length, 150);
+const data = Array.from({ length: 4 }, (_, index) => ({
+  number: 101 + index, word: `fixture-${index + 1}`, page: 1, kana: "",
+  answers: [`meaning-${index + 1}`], aliases: [], example: "", target: "", explanation: "",
+}));
+assert.equal(data.length, 4);
 await quiz(undefined, 401);
 await request("/api/auth", { password: "incorrect-password" }, 401);
 await login("admin");
-assert.equal((await quiz({ action: "import", entries: data, source: "sample" })).imported, 150);
+assert.equal((await quiz({ action: "import", entries: data, source: "sample" })).imported, 4);
 assert.deepEqual((await quiz({ action: "assignment", date, range: "101-104" })).missing, []);
 const { assignments } = await quiz();
 const assignment = assignments[0].id;
+await request(`/api/study?assignment=${assignment}`, undefined, 403);
 
 await login("learner");
 await request("/api/auth", { email: "unrelated@example.test", password: "learner-sample-password" });
 assert.deepEqual(await request("/api/auth"), { role: "learner" });
 await quiz({ action: "assignment", date, range: "101" }, 403);
+const study = await request(`/api/study?assignment=${assignment}`);
+assert.equal(study.entries.length, 4);
+assert.deepEqual(study.entries.map((entry) => entry.number), [101, 102, 103, 104]);
+assert.ok(study.entries.every((entry) => Array.isArray(entry.answers) && !("example" in entry) && !("target" in entry)));
 const device = randomUUID();
 const practice = await quiz({ action: "start", assignment, practice: true, device });
 assert.ok(practice.questions.every((question) => question.options.length === 4 && !question.expected));

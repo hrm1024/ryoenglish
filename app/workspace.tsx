@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { minutesFor, todayJst, type Assignment, type Mark, type Role } from "../lib/quiz";
+import { StudyTrainer } from "./study-trainer";
 
 type Summary = {
   id: string; assignment: string; practice: boolean; attempt_number: number;
@@ -110,6 +111,7 @@ export function Workspace() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [confirm, setConfirm] = useState<Assignment | null>(null);
+  const [studyAssignment, setStudyAssignment] = useState<Assignment | null>(null);
   const [completeSet, setCompleteSet] = useState(false);
   const [today, setToday] = useState("2026-12-12");
   const stream = useRef<MediaStream | null>(null);
@@ -150,6 +152,7 @@ export function Workspace() {
     draftRef.current = {};
     setDrafts({});
     setConfirm(null);
+    setStudyAssignment(null);
     setCompleteSet(false);
     setAttempt(null);
     setOverview(null);
@@ -529,7 +532,9 @@ export function Workspace() {
       </form>
     </section></>}
 
-    {role && !attempt && <>
+    {role === "learner" && !attempt && studyAssignment
+      ? <StudyTrainer key={studyAssignment.id} assignment={studyAssignment} onClose={() => setStudyAssignment(null)} />
+      : role && !attempt && <>
       <Countdown />
       {role === "admin" && <div className="grid">
         <section className="card"><h2>単語データの一括登録</h2><p className="muted">登録済み {overview?.count ?? "…"}語</p>
@@ -552,6 +557,7 @@ export function Workspace() {
               <h3>{describe(assignment.numbers)}</h3>
               <p>{assignment.numbers.length}語 · 記述 {minutesFor(assignment.numbers.length)}分</p></div>
             {role === "learner" && <div className="row">
+              <button className="secondary" disabled={busy} onClick={() => setStudyAssignment(assignment)}>単語トレーニング（暗記）</button>
               <button disabled={busy} onClick={() => void begin(assignment, true)}>単語トレーニング（４択問題のみ）</button>
               <button className="secondary" disabled={busy} onClick={() => setConfirm(assignment)}>記述式テスト</button>
             </div>}
