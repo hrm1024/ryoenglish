@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
@@ -20,6 +21,15 @@ function config() {
 export function database() {
   const { url, secret } = config();
   return createClient(url, secret, { auth: { autoRefreshToken: false, persistSession: false } });
+}
+
+export async function limitLogin(request: NextRequest) {
+  const { secret } = config();
+  const client = process.env.VERCEL === "1" ? request.headers.get("x-vercel-forwarded-for") : null;
+  const fingerprint = createHmac("sha256", secret).update(client || "local-or-unknown").digest("hex");
+  const { data: allowed, error } = await database().rpc("allow_login_attempt", { p_fingerprint: fingerprint });
+  if (error) throw new RequestError("ログイン処理に接続できませんでした。", 503);
+  if (!allowed) throw new RequestError("ログインの試行が多すぎます。5分ほど待ってからお試しください。", 429);
 }
 
 export async function auth() {

@@ -6,11 +6,12 @@ import { PGlite } from "@electric-sql/pglite";
 // It implements the Auth and Data API endpoints exercised by the integration check.
 const db = new PGlite();
 const rows = {
-  admin: { id: "00000000-0000-4000-8000-000000000021", email: "admin@example.test" },
-  learner: { id: "00000000-0000-4000-8000-000000000022", email: "learner@example.test" },
+  admin: { id: "00000000-0000-4000-8000-000000000021", email: "admin@ryoenglish.example" },
+  learner: { id: "00000000-0000-4000-8000-000000000022", email: "learner@ryoenglish.example" },
 };
 await db.exec("create role anon; create role authenticated; create role service_role bypassrls; create schema auth; create table auth.users(id uuid primary key)");
 await db.exec(await readFile("db/schema.sql", "utf8"));
+await db.exec(await readFile("db/login-guard.sql", "utf8"));
 for (const [role, { id }] of Object.entries(rows)) {
   await db.query("insert into auth.users values ($1)", [id]);
   await db.query("insert into public.app_users values ($1, $2)", [id, role]);
@@ -53,8 +54,9 @@ const api = createServer(async (req, res) => {
   try {
     if (url.pathname === "/auth/v1/token") {
       const input = await body(req);
-      const user = Object.values(rows).find((candidate) => input.email === candidate.email);
-      if (!user || input.password !== "sample-password") return reply(res, 400, { message: "Invalid credentials" });
+      const match = Object.entries(rows).find(([role, candidate]) => input.email === candidate.email && input.password === `${role}-sample-password`);
+      if (!match) return reply(res, 400, { error_code: "invalid_credentials", message: "Invalid credentials" });
+      const [, user] = match;
       return reply(res, 200, { user, access_token: token(user), token_type: "bearer", refresh_token: "local", expires_in: 3600 });
     }
     if (url.pathname === "/auth/v1/user") {
@@ -64,6 +66,11 @@ const api = createServer(async (req, res) => {
     if (url.pathname === "/auth/v1/logout") return reply(res, 200, {});
     const name = url.pathname.split("/").at(-1);
     const object = req.headers.accept?.includes("vnd.pgrst.object");
+    if (name === "allow_login_attempt") {
+      const { p_fingerprint } = await body(req);
+      const result = await db.query("select public.allow_login_attempt($1) as allowed", [p_fingerprint]);
+      return reply(res, 200, result.rows[0].allowed);
+    }
     if (name === "finalize_expired_exams") {
       await db.query("select public.finalize_expired_exams()");
       return reply(res, 200, null);

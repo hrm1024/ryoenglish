@@ -19,6 +19,7 @@ try {
   let current;
   await page.route("**/api/auth", async (route) => {
     if (route.request().method() === "POST") {
+      assert.deepEqual(route.request().postDataJSON(), { password: "sample-password" });
       loggedIn = true;
       await route.fulfill({ json: { ok: true } });
     } else if (loggedIn) await route.fulfill({ json: { role: "learner" } });
@@ -52,7 +53,7 @@ try {
     return route.fulfill({ json: current });
   });
   await page.goto(process.env.RYO_CHECK_URL ?? "http://127.0.0.1:3012");
-  await page.getByLabel("メールアドレス").fill("learner@example.test");
+  assert.equal(await page.getByLabel("メールアドレス").count(), 0);
   await page.getByLabel("パスワード").fill("sample-password");
   await page.getByRole("button", { name: "ログイン", exact: true }).click();
   await page.getByRole("button", { name: "4択確認テスト", exact: true }).click();

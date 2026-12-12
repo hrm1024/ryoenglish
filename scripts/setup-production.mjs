@@ -30,6 +30,7 @@ const client = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, { auth: { persist
 try {
   await sql.begin(async (tx) => {
     await tx.unsafe(await readFile("db/schema.sql", "utf8")).simple();
+    await tx.unsafe(await readFile("db/login-guard.sql", "utf8")).simple();
     await tx.unsafe(await readFile("db/schedule.sql", "utf8")).simple();
   });
   for (const account of accounts) {

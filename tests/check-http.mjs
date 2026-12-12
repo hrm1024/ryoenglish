@@ -21,13 +21,14 @@ async function request(path, input, expected = 200) {
 
 const login = async (role) => {
   cookie = "";
-  await request("/api/auth", { email: `${role}@example.test`, password: "sample-password" });
+  await request("/api/auth", { password: `${role}-sample-password` });
   assert.deepEqual(await request("/api/auth"), { role });
 };
 const quiz = (input, status) => request("/api/quiz", input, status);
 const data = JSON.parse(await readFile("private/sample-150.json", "utf8"));
 assert.equal(data.length, 150);
 await quiz(undefined, 401);
+await request("/api/auth", { password: "incorrect-password" }, 401);
 await login("admin");
 assert.equal((await quiz({ action: "import", entries: data, source: "sample" })).imported, 150);
 assert.deepEqual((await quiz({ action: "assignment", date, range: "101-104" })).missing, []);
@@ -35,6 +36,8 @@ const { assignments } = await quiz();
 const assignment = assignments[0].id;
 
 await login("learner");
+await request("/api/auth", { email: "unrelated@example.test", password: "learner-sample-password" });
+assert.deepEqual(await request("/api/auth"), { role: "learner" });
 await quiz({ action: "assignment", date, range: "101" }, 403);
 const device = randomUUID();
 const practice = await quiz({ action: "start", assignment, practice: true, device });

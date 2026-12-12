@@ -16,6 +16,7 @@ test("実DBスキーマでRLS、締切、停止枠、競合時の保存を確認
     `);
     await db.exec(await readFile("db/schema.sql", "utf8"));
     await db.exec(await readFile("db/close-signup.sql", "utf8"));
+    await db.exec(await readFile("db/login-guard.sql", "utf8"));
     await assert.rejects(db.query("insert into auth.users values ('00000000-0000-4000-8000-000000000010')"), /registration is disabled/);
     await db.exec(`
       insert into public.app_users values ('00000000-0000-4000-8000-000000000001', 'learner');
@@ -29,7 +30,15 @@ test("実DBスキーマでRLS、締切、停止枠、競合時の保存を確認
     await db.exec("set role authenticated");
     await assert.rejects(db.query("select questions from public.attempts"), /permission denied/);
     await assert.rejects(db.query("select public.finalize_expired_exams()"), /permission denied/);
+    await assert.rejects(db.query("select public.allow_login_attempt('blocked')"), /permission denied/);
     await db.exec("set role service_role");
+    for (let count = 0; count < 10; count++) {
+      assert.deepEqual((await db.query("select public.allow_login_attempt('same') as allowed")).rows, [{ allowed: true }]);
+    }
+    assert.deepEqual((await db.query("select public.allow_login_attempt('same') as allowed")).rows, [{ allowed: false }]);
+    assert.deepEqual((await db.query("select public.allow_login_attempt('other') as allowed")).rows, [{ allowed: true }]);
+    await db.exec("update public.login_attempts set window_start = statement_timestamp() - interval '5 minutes' where fingerprint = 'same'");
+    assert.deepEqual((await db.query("select public.allow_login_attempt('same') as allowed")).rows, [{ allowed: true }]);
     const id = "00000000-0000-4000-8000-000000000003";
     const result = await db.query("select revision from public.update_attempt($1, 0, $2, true)", [
       id, JSON.stringify({ answers: { 101: "意味", 102: "保留になる回答" }, marks: { 101: "correct" } }),

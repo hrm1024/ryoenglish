@@ -5,8 +5,8 @@
 ## セットアップ
 
 1. Node.js 24を用意し、`npm ci` を実行します。
-2. SupabaseのFreeプロジェクトで、SQL Editorから `db/schema.sql` を実行します。オフライン中の締切処理を有効にするため、続けて `db/schedule.sql` を実行します。2つのCronジョブが稼働していることを確認します。
-3. Supabase Authの一般ユーザー登録を無効にします。DashboardのAuthenticationで管理者・学習者を1人ずつ事前作成し、作成したUUIDを以下の対応表に登録します。パスワードの配布には個別の安全な手段を使います。
+2. SupabaseのFreeプロジェクトで、SQL Editorから `db/schema.sql`、`db/login-guard.sql`、`db/schedule.sql` の順に実行します。締切処理と古い記録の削除を行うCronジョブが稼働していることを確認します。
+3. Supabase Authの一般ユーザー登録を無効にします。DashboardのAuthenticationで管理者・学習者を1人ずつ事前作成し、作成したUUIDを以下の対応表に登録します。画面ではパスワードだけを入力し、受験者用と管理者用で異なるパスワードを使います。サーバー内部のアカウント識別子を変更する場合は `RYO_LEARNER_EMAIL` と `RYO_ADMIN_EMAIL` を設定します。
 
    ```sql
    insert into public.app_users (id, role) values

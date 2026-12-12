@@ -241,7 +241,7 @@ export function Workspace() {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     await perform(async () => {
-      await request("/api/auth", { email: form.get("email"), password: form.get("password") });
+      await request("/api/auth", { password: form.get("password") });
       const me = await request<{ role: Role }>("/api/auth");
       setRole(me.role);
       await load();
@@ -421,7 +421,6 @@ export function Workspace() {
     {role === null && <><Countdown /><section className="card login">
       <h2>ログイン</h2>
       <form onSubmit={login}>
-        <label>メールアドレス<input name="email" type="email" autoComplete="username" required /></label>
         <label>パスワード<input name="password" type="password" autoComplete="current-password" required /></label>
         <button disabled={busy}>ログイン</button>
       </form>
