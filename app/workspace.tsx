@@ -601,7 +601,7 @@ export function Workspace() {
           <div><strong>{attemptLabels(test)}</strong> <span className="muted">{formatJstDateTime(test.started_at)}</span>
             <p>{test.status === "active" ? test.phase === "remedial" ? "合格 · 誤答復習中" : test.phase === "remedial-ready" ? "合格 · 誤答確認待ち" : "受験中" : test.status === "invalid" ? "無効" :
               `${test.score} / ${test.total}点 · ${test.status === "review" ? `保留 ${test.pending}件` : test.practice ? "完了" : test.passed ? "合格" : "不合格"}`}</p></div>
-          {test.status === "active" && role === "learner" && !test.practice
+          {test.status === "active" && role === "learner" && !test.practice && test.phase !== "remedial" && test.phase !== "remedial-ready"
             ? <button className="secondary" disabled={busy} onClick={() => void abandonExam(test.id)}>中止して無効にする</button>
             : <button className="secondary" disabled={busy} onClick={() => void open(test.id)}>{test.status === "active" && role === "learner" ? test.phase === "remedial" ? "誤答復習を再開" : test.phase === "remedial-ready" ? "間違えた問題を確認" : "途中から再開" : "詳細"}</button>}
         </div>)}
