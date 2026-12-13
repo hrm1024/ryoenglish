@@ -724,12 +724,12 @@ export function Workspace() {
           <strong>採点結果はまだ確定していません</strong>
           <p>管理者の採点待ち：{attempt.pending}問。採点が完了するまでお待ちください。</p>
           <p>明確に正解と判断できない回答は、誤判定を避けるため保留にしています。</p>
-        </div> : attempt.examMode && attempt.passed ? <div className="notice exam-final-cheer" role="status">
+        </div> : attempt.examMode && attempt.passed && role === "learner" ? <div className="notice exam-final-cheer" role="status">
           <strong>{attempt.events.some((event) => event.kind === "remedial-start") ? "🎊 間違えた問題も全部マスター！合格おめでとう！" : "🎉 合格！全問正解！すばらしい！"}</strong>
           <p>{attempt.score}/{attempt.total}点 · 最後までよく頑張りました👏</p>
-        </div> : <p>{attempt.status === "invalid" ? `無効 · ${attempt.invalid_reason}`
+        </div> : attempt.examMode && role === "admin" ? null : <p>{attempt.status === "invalid" ? `無効 · ${attempt.invalid_reason}`
           : attempt.practice ? "完了" : attempt.passed ? "合格" : "不合格"}</p>}
-        <p>○ {attempt.correct}　△ {attempt.partial}　× {attempt.wrong}</p>
+        {(!attempt.examMode || role === "learner") && <p>○ {attempt.correct}　△ {attempt.partial}　× {attempt.wrong}</p>}
         {attempt.examMode && attempt.status === "final" && !attempt.passed && role === "learner" && <button className="secondary" onClick={() => {
           const assignment = overview?.assignments.find((item) => item.id === attempt.assignment);
           setAttempt(null); setConfirm(assignment ?? null);
@@ -741,13 +741,13 @@ export function Workspace() {
               {(question.mark || role === "admin" || (attempt.status === "review" && !attempt.examMode)) && <p>正答 {question.expected?.join("、") || "登録なし"}</p>}
               {question.explanation && (question.mark || role === "admin") && <p className="muted">{question.explanation}</p>}
             </div>
-            {role === "admin" && attempt.status !== "invalid" ? <label>判定<select name={String(question.number)} defaultValue={question.mark ?? ""}>
+            {role === "admin" && attempt.status !== "invalid" && !attempt.examMode ? <label>判定<select name={String(question.number)} defaultValue={question.mark ?? ""}>
               <option value="">判定保留</option><option value="correct">○ 正解</option><option value="partial">△ 要復習</option><option value="wrong">× 不正解</option>
             </select></label> : <p className={question.mark ?? "muted"}>{question.mark ? markLabels[question.mark]
               : attempt.examMode ? attempt.status === "invalid" ? "受験中止 · 採点対象外" : "未採点"
               : "判定保留中。手動採点されるまでお待ちください。"}</p>}
           </div>)}</div>
-          {role === "admin" && attempt.status !== "invalid" && <button disabled={busy}>採点を保存</button>}
+          {role === "admin" && attempt.status !== "invalid" && !attempt.examMode && <button disabled={busy}>採点を保存</button>}
         </form>
         {role === "admin" && attempt.status !== "invalid" && <button className="quiet" disabled={busy} onClick={() => {
           const reason = window.prompt("無効化の理由を入力してください。");

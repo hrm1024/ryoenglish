@@ -285,6 +285,9 @@ export async function POST(request: NextRequest) {
     const attempt = await getAttempt(viewer, input.id);
 
     if (input.action === "grade") {
+      if (attempt.events.some((event) => event.kind === "six-choice-exam")) {
+        throw new RequestError("6択テストは自動採点のため、管理者による判定変更はできません。", 409);
+      }
       if (attempt.status !== "review" && attempt.status !== "final") throw new RequestError("提出済みの受験だけ採点できます。", 409);
       const allowed = new Set(attempt.questions.map((question) => String(question.number)));
       if (Object.keys(input.marks).some((number) => !allowed.has(number))) throw new RequestError("対象外の問題が含まれています。");
