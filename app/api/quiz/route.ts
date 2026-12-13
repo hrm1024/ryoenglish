@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import {
-  exactMark, makeQuestions, minutesFor, parseRanges, report, todayJst,
+  exactMark, makeQuestions, parseRanges, report, secondsFor, todayJst,
   type Assignment, type Attempt, type Entry, type Mark,
 } from "../../../lib/quiz";
 import { failure, identity, json, RequestError, sameOrigin } from "../../../lib/supabase";
@@ -54,17 +54,24 @@ async function activeExam(viewer: Viewer) {
 function detail(attempt: Attempt, admin: boolean) {
   const active = attempt.status === "active";
   const liveExam = active && !attempt.practice;
+  const summary = report(attempt);
+  const examMode = summary.examMode;
+  const remedial = summary.phase === "remedial";
+  const remedialNumbers = summary.remedialNumbers as number[];
+  const lastRemedial = attempt.events.filter((event) => event.kind === "remedial-answer");
   const now = Date.now();
   const pause = attempt.paused_at ? Math.min(attempt.pause_remaining, Math.max(0, now - Date.parse(attempt.paused_at))) : 0;
   const cameraPaused = (attempt.pause_reason ?? "").split(",").includes("camera");
   const questions = attempt.questions.map((question, index) => {
     const marked = question.number in attempt.marks;
-    const revealed = !active || (attempt.practice && marked);
+    const last = lastRemedial.filter((event) => event.number === question.number).at(-1);
+    const revealed = !active || (attempt.practice && marked) || (remedial && !!last);
     return {
       index, word: question.word, kana: question.kana,
       example: !attempt.practice ? question.example : "", target: question.target,
       options: question.options, answer: admin && liveExam ? "" : attempt.answers[question.number] ?? "",
-      ...(!active || revealed ? { number: question.number } : {}),
+      remedialAnswer: last?.value ?? "", remedialMark: last ? last.correct ? "correct" : "wrong" : undefined,
+      ...(!active || revealed || remedial ? { number: question.number } : {}),
       ...(revealed ? {
         expected: question.answers, explanation: question.explanation,
         mark: attempt.marks[question.number],
@@ -72,7 +79,7 @@ function detail(attempt: Attempt, admin: boolean) {
     };
   });
   return {
-    ...report(attempt), now, cameraPaused, paused: !!attempt.paused_at,
+    ...summary, now, cameraPaused, paused: !!attempt.paused_at,
     sample: attempt.questions.every((question) => question.source === "sample"),
     deadline: attempt.deadline ? Date.parse(attempt.deadline) + pause : null,
     pausedUntil: attempt.paused_at ? Date.parse(attempt.paused_at) + attempt.pause_remaining : 0,
@@ -92,8 +99,40 @@ async function update(viewer: Viewer, attempt: Attempt, patch: object, beforeDea
 }
 
 async function finalizeExpired(viewer: Viewer) {
-  const { error } = await viewer.db.rpc("finalize_expired_exams");
+  const { data, error } = await viewer.db.from("attempts").select("*")
+    .eq("status", "active").eq("practice", false).not("deadline", "is", null).limit(200);
   check(error);
+  const now = Date.now();
+  for (const row of (data ?? []) as Attempt[]) {
+    if (!row.deadline) continue;
+    const deadline = Date.parse(row.deadline!);
+    const pausedFor = row.paused_at ? Math.min(row.pause_remaining, Math.max(0, now - Date.parse(row.paused_at))) : 0;
+    const effectiveDeadline = deadline + (row.paused_at ? row.pause_remaining : 0);
+    if (effectiveDeadline > now) continue;
+    const examMode = row.events.some((event) => event.kind === "six-choice-exam");
+    const marks = examMode ? Object.fromEntries(row.questions.map((question) => [
+      question.number, row.answers[question.number] === question.answers[0] ? "correct" : "wrong",
+    ])) as Record<string, Mark> : Object.fromEntries(row.questions.flatMap((question) => {
+      const value = row.answers[question.number] ?? "";
+      const mark = row.marks[question.number] ?? (value.trim() ? exactMark(question, value) : undefined);
+      return mark ? [[question.number, mark]] : [[question.number, "wrong"]];
+    })) as Record<string, Mark>;
+    const tally = Object.values(marks).reduce((result, mark) => {
+      if (mark === "correct" || mark === "partial") result.score++;
+      if (mark === "partial") result.pending++;
+      return result;
+    }, { score: 0, pending: 0 });
+    const passed = tally.score >= Math.ceil(row.questions.length * 0.8);
+    const wrongCount = row.questions.length - tally.score;
+    const at = new Date(now).toISOString();
+    const remedial = examMode && passed && wrongCount > 0;
+    await update(viewer, row, {
+      marks,
+      status: remedial ? "active" : examMode ? "final" : markStatus(row, marks),
+      submitted_at: new Date(deadline + pausedFor).toISOString(), deadline: null,
+      events: remedial ? [...row.events, { kind: "remedial-start", at }] : row.events,
+    });
+  }
 }
 
 async function entries(viewer: Viewer) {
@@ -109,7 +148,7 @@ async function entries(viewer: Viewer) {
 
 async function start(viewer: Viewer, input: Extract<Action, { action: "start" }>) {
   const existing = await activeExam(viewer);
-  if (existing && input.practice) throw new RequestError("記述テストの終了後に4択を利用できます。", 409);
+  if (existing && input.practice) throw new RequestError("本番テストの終了後に4択を利用できます。", 409);
   if (existing && !input.practice) {
     const attempt = await getAttempt(viewer, existing.id);
     if (attempt.device !== input.device) throw new RequestError("開始したPCのタブで受験を続けてください。", 409);
@@ -131,21 +170,24 @@ async function start(viewer: Viewer, input: Extract<Action, { action: "start" }>
   const byNumber = new Map(all.map((entry) => [entry.number, entry]));
   const missing = assignment.numbers.filter((number) => !byNumber.has(number));
   if (missing.length) throw new RequestError(`未登録の番号があります（${missing.slice(0, 12).join("、")}）。`, 409);
-  const selected = assignment.numbers.map((number) => byNumber.get(number)!);
+  const scope = assignment.numbers.map((number) => byNumber.get(number)!);
+  const selected = input.practice ? scope : scope.length >= 100
+    ? [...scope].sort(() => Math.random() - 0.5).slice(0, 100) : scope;
+  if (!input.practice && selected.length !== 100) throw new RequestError("本番テストには、登録済みの試験範囲が100語以上必要です。", 409);
   if (new Set(selected.map((entry) => entry.source)).size > 1) {
     throw new RequestError("自作サンプルと実教材は別の予定で出題してください。", 409);
   }
-  const pool = selected.every((entry) => entry.source === "sample")
+  const pool = scope.every((entry) => entry.source === "sample")
     ? all.filter((entry) => entry.source === "sample") : all.filter((entry) => entry.source === "permitted");
   let questions;
-  try { questions = makeQuestions(selected, pool, input.practice); }
+  try { questions = makeQuestions(selected, pool, input.practice, input.practice ? 4 : 6); }
   catch (error) { throw new RequestError((error as Error).message); }
   const { data: created, error: createError } = await viewer.db.from("attempts").insert({
     learner: viewer.id, assignment: assignment.id, practice: input.practice, status: "active",
     attempt_number: (latest?.attempt_number ?? 0) + 1, questions,
-    deadline: input.practice ? null : new Date(Date.now() + 60_000 * minutesFor(questions.length)).toISOString(),
+    deadline: input.practice ? null : new Date(Date.now() + 1000 * secondsFor(questions.length)).toISOString(),
     device: input.practice ? null : input.device,
-    events: input.practice ? [] : [{ kind: "camera-ready", at: new Date().toISOString() }],
+    events: input.practice ? [] : [{ kind: "camera-ready", at: new Date().toISOString() }, { kind: "six-choice-exam", at: new Date().toISOString() }],
   }).select().single();
   if (createError?.code === "23505") throw new RequestError("すでに開始された受験があります。ホームを更新してください。", 409);
   check(createError);
@@ -183,7 +225,7 @@ export async function GET(request: NextRequest) {
       const attempt = await getAttempt(viewer, id);
       if (viewer.role === "learner") {
         const existing = await activeExam(viewer);
-        if (existing && existing.id !== id) throw new RequestError("記述テストの終了後に結果を確認できます。", 409);
+        if (existing && existing.id !== id) throw new RequestError("本番テストの終了後に結果を確認できます。", 409);
         if (attempt.status === "active" && !attempt.practice && attempt.device !== request.nextUrl.searchParams.get("device")) {
           throw new RequestError("開始したPCのタブで受験を続けてください。", 409);
         }
@@ -255,14 +297,14 @@ export async function POST(request: NextRequest) {
       return json(detail(await update(viewer, attempt, { status: "invalid", invalid_reason: input.reason }), true));
     }
     if (input.action === "pause") {
-      if (attempt.status !== "active" || attempt.practice) throw new RequestError("有効な記述テストを選んでください。", 409);
+      if (attempt.status !== "active" || attempt.practice) throw new RequestError("有効な本番テストを選んでください。", 409);
       return json(detail(await update(viewer, attempt, {
         ...pausePatch(attempt, "admin", input.paused),
         events: logEvent(attempt, input.paused ? "admin-pause" : "admin-resume"),
       }), true));
     }
     const currentExam = await activeExam(viewer);
-    if (currentExam && currentExam.id !== attempt.id) throw new RequestError("記述テストの終了後にこの操作を利用できます。", 409);
+    if (currentExam && currentExam.id !== attempt.id) throw new RequestError("本番テストの終了後にこの操作を利用できます。", 409);
     if (!attempt.practice && attempt.device !== input.device && input.action !== "abandon") {
       throw new RequestError("開始したPCのタブで受験を続けてください。", 409);
     }
@@ -277,13 +319,29 @@ export async function POST(request: NextRequest) {
     }
 
     if (input.action === "event") {
-      if (attempt.practice) throw new RequestError("記述テストを選んでください。");
+      if (attempt.practice) throw new RequestError("本番テストを選んでください。");
       const patch = input.kind === "camera-stop" || input.kind === "camera-resume"
         ? pausePatch(attempt, "camera", input.kind === "camera-stop") : {};
       return json(detail(await update(viewer, attempt, { ...patch, events: logEvent(attempt, input.kind) }), false));
     }
     if (input.action === "submit") {
       if (attempt.practice) throw new RequestError("4択確認テストは全問の回答後に完了します。", 409);
+      const examMode = attempt.events.some((event) => event.kind === "six-choice-exam");
+      if (examMode) {
+        const marks = Object.fromEntries(attempt.questions.map((question) => [
+          question.number,
+          attempt.answers[question.number] === question.answers[0] ? "correct" : "wrong",
+        ])) as Record<string, Mark>;
+        const score = Object.values(marks).filter((mark) => mark === "correct").length;
+        const passed = score >= Math.ceil(attempt.questions.length * 0.8);
+        const wrongCount = attempt.questions.length - score;
+        const at = new Date().toISOString();
+        return json(detail(await update(viewer, attempt, {
+          marks, submitted_at: at, deadline: null,
+          status: passed && wrongCount > 0 ? "active" : "final",
+          events: [...attempt.events, ...(passed && wrongCount > 0 ? [{ kind: "remedial-start", at }] : [])],
+        }), false));
+      }
       const marks = Object.fromEntries(attempt.questions.flatMap((question) => {
         const answer = attempt.answers[question.number] ?? "";
         const mark = attempt.marks[question.number] ?? (answer.trim() ? exactMark(question, answer) : undefined);
@@ -296,16 +354,31 @@ export async function POST(request: NextRequest) {
     const question = attempt.questions[input.position];
     if (!question) throw new RequestError("対象の問題がありません。");
     if (input.action === "position") {
+      if (report(attempt).phase === "remedial") throw new RequestError("誤答復習では表示中の問題に回答してください。", 409);
       return json(detail(await update(viewer, attempt, { position: input.position }, true), false));
     }
+    if (report(attempt).phase === "remedial" && attempt.events.some((event) => event.kind === "six-choice-exam")) {
+      const remaining = report(attempt).remedialNumbers as number[];
+      if (remaining[0] !== question.number || !question.options?.includes(input.value)) {
+        throw new RequestError("現在の復習問題に表示された選択肢を選んでください。", 409);
+      }
+      const correct = input.value === question.answers[0];
+      const events = [...attempt.events, { kind: "remedial-answer", at: new Date().toISOString(), number: question.number, value: input.value, correct }];
+      const completed = correct && remaining.length === 1;
+      return json(detail(await update(viewer, attempt, {
+        events, position: input.position, ...(completed ? { status: "final" } : {}),
+      }), false));
+    }
+    const sixChoice = attempt.events.some((event) => event.kind === "six-choice-exam");
+    if (sixChoice && !question.options?.includes(input.value)) throw new RequestError("問題に表示された選択肢から選んでください。", 400);
     if (attempt.practice && (question.number in attempt.answers || !question.options?.includes(input.value))) {
       throw new RequestError("回答済み、または無効な選択肢です。", 409);
     }
     const answers = { ...attempt.answers, [question.number]: input.value };
-    const mark = exactMark(question, input.value);
+    const mark = sixChoice ? undefined : exactMark(question, input.value);
     const marks = { ...attempt.marks };
     if (attempt.practice) marks[question.number] = mark ?? "wrong";
-    else if (mark) marks[question.number] = mark;
+    else if (!sixChoice && mark) marks[question.number] = mark;
     else delete marks[question.number];
     const complete = attempt.practice && Object.keys(answers).length === attempt.questions.length;
     return json(detail(await update(viewer, attempt, {

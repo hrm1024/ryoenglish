@@ -12,7 +12,7 @@ export type Attempt = {
   id: string; learner: string; assignment: string; practice: boolean; attempt_number: number;
   status: "active" | "review" | "final" | "invalid"; questions: Question[];
   answers: Record<string, string>; marks: Record<string, Mark>; revision: number;
-  events: { kind: string; at: string }[]; deadline: string | null; started_at: string;
+  events: { kind: string; at: string; number?: number; value?: string; correct?: boolean }[]; deadline: string | null; started_at: string;
   submitted_at: string | null; position: number; device: string | null; paused_at: string | null;
   pause_remaining: number; pause_reason: string | null; invalid_reason: string | null;
   grade_history: { at: string; admin: string; previous: Record<string, Mark>; marks: Record<string, Mark> }[];
@@ -55,9 +55,9 @@ function shuffle<T>(values: readonly T[]) {
   return result;
 }
 
-export function makeQuestions(entries: Entry[], pool: Entry[], practice: boolean): Question[] {
+export function makeQuestions(entries: Entry[], pool: Entry[], practice: boolean, choiceCount = 4): Question[] {
   return shuffle(entries).map((entry) => {
-    if (!practice) return entry;
+    if (!practice && choiceCount === 4) return entry;
     const meanings = new Set([...entry.answers, ...entry.aliases, ...(entry.contextual_meaning ? [entry.contextual_meaning] : [])].map(normalize));
     const distractors = new Map<string, string>();
     for (const other of shuffle(pool)) {
@@ -65,14 +65,16 @@ export function makeQuestions(entries: Entry[], pool: Entry[], practice: boolean
       if ([...other.answers, ...other.aliases, ...(other.contextual_meaning ? [other.contextual_meaning] : [])].some((answer) => meanings.has(normalize(answer)))) continue;
       const candidate = other.answers[0];
       distractors.set(normalize(candidate), candidate);
-      if (distractors.size === 3) break;
+      if (distractors.size === choiceCount - 1) break;
     }
-    if (distractors.size < 3) throw new Error(`番号 ${entry.number} の4択に異なる選択肢を3つ用意できません。`);
-    return { ...entry, options: shuffle([entry.answers[0], ...distractors.values()]) };
+    if (distractors.size < choiceCount - 1) throw new Error(`番号 ${entry.number} の${choiceCount}択に異なる選択肢を${choiceCount - 1}つ用意できません。`);
+    const correct = entry.answers.find((answer) => !distractors.has(normalize(answer))) ?? entry.answers[0];
+    return { ...entry, options: shuffle([correct, ...distractors.values()]) };
   });
 }
 
-export const minutesFor = (count: number) => Math.ceil(count * 15 / 60);
+export const secondsFor = (count: number) => count * 10;
+export const minutesFor = (count: number) => Math.ceil(secondsFor(count) / 60);
 
 export function tally(questions: Question[], marks: Record<string, Mark>) {
   const pending = questions.filter(({ number }) => !marks[number]).length;
@@ -81,15 +83,23 @@ export function tally(questions: Question[], marks: Record<string, Mark>) {
   const total = questions.length;
   return {
     total, pending, correct, partial, wrong: total - correct - partial - pending,
-    score: correct + partial, passed: pending === 0 && (correct + partial) * 100 >= total * 70,
+    score: correct + partial, passed: pending === 0 && (correct + partial) * 100 >= total * 80,
   };
 }
 
 export function report(attempt: Attempt) {
   const { id, assignment, practice, attempt_number, status, started_at, submitted_at, invalid_reason } = attempt;
+  const examMode = !practice && attempt.events.some((event) => event.kind === "six-choice-exam");
+  const remediation = examMode && attempt.events.some((event) => event.kind === "remedial-start");
+  const remedialNumbers = remediation
+    ? attempt.questions.filter((question) => attempt.marks[question.number] === "wrong"
+      && !attempt.events.some((event) => event.kind === "remedial-answer" && event.number === question.number && event.correct)).map(({ number }) => number)
+    : [];
   return {
     id, assignment, practice, attempt_number, status, started_at, submitted_at, invalid_reason,
-    ...tally(attempt.questions, status === "active" && !practice ? {} : attempt.marks),
+    examMode, phase: remediation ? remedialNumbers.length ? "remedial" : "complete" : status === "active" ? "exam" : "complete",
+    remedialNumbers,
+    ...tally(attempt.questions, status === "active" && !practice && !submitted_at ? {} : attempt.marks),
   };
 }
 

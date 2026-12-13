@@ -56,5 +56,21 @@ test("実DBスキーマでRLS、締切、停止枠、競合時の保存を確認
     assert.deepEqual((await db.query("select revision from public.update_attempt($1, 2, '{}', true)", [id])).rows, []);
     await db.exec("select public.finalize_expired_exams()");
     assert.deepEqual((await db.query("select revision from public.attempts")).rows, [{ revision: 2 }]);
+    await db.exec(`
+      insert into public.attempts (id, learner, assignment, practice, attempt_number, status, questions, answers, events, deadline)
+      values ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000001',
+        '00000000-0000-4000-8000-000000000002', false, 2, 'active',
+        '[{"number":201,"answers":["right-201"]},{"number":202,"answers":["right-202"]},{"number":203,"answers":["right-203"]},{"number":204,"answers":["right-204"]},{"number":205,"answers":["right-205"]}]',
+        '{"201":"right-201","202":"right-202","203":"right-203","204":"right-204","205":"wrong"}',
+        '[{"kind":"six-choice-exam","at":"2026-12-12T00:00:00Z"}]', now() - interval '1 minute');
+      select public.finalize_expired_exams();
+    `);
+    const timedOutExam = (await db.query("select status, deadline, marks, events from public.attempts where id = '00000000-0000-4000-8000-000000000004'")).rows as {
+      status: string; deadline: string | null; marks: Record<string, string>; events: { kind: string }[];
+    }[];
+    assert.equal(timedOutExam[0].status, "active");
+    assert.equal(timedOutExam[0].deadline, null);
+    assert.deepEqual(timedOutExam[0].marks, { 201: "correct", 202: "correct", 203: "correct", 204: "correct", 205: "wrong" });
+    assert.equal(timedOutExam[0].events.at(-1)?.kind, "remedial-start");
   } finally { await db.close(); }
 });

@@ -140,16 +140,34 @@ grant execute on function public.update_attempt(uuid,integer,jsonb,boolean) to s
 create or replace function public.finalize_expired_exams()
 returns void language sql set search_path = '' as $$
   update public.attempts as a
-  set status = case when exists (
+  set status = case when a.events @> '[{"kind":"six-choice-exam"}]'::jsonb then
+      case when (
+        select count(*) filter (where a.answers->>(q->>'number') = q->'answers'->>0)
+        from jsonb_array_elements(a.questions) as q
+      ) >= ceil(jsonb_array_length(a.questions) * 0.8)
+      then case when exists (
+        select from jsonb_array_elements(a.questions) as q
+        where a.answers->>(q->>'number') is distinct from q->'answers'->>0
+      ) then 'active' else 'final' end
+      else 'final' end
+    when exists (
       select from jsonb_array_elements(a.questions) as q
       where coalesce(nullif(a.answers->>(q->>'number'),''),'') <> ''
         and not (a.marks ? (q->>'number'))
     ) then 'review' else 'final' end,
-    marks = a.marks || coalesce((
+    marks = case when a.events @> '[{"kind":"six-choice-exam"}]'::jsonb then coalesce((
+      select jsonb_object_agg(q->>'number', case when a.answers->>(q->>'number') = q->'answers'->>0 then 'correct'::text else 'wrong'::text end)
+      from jsonb_array_elements(a.questions) as q
+    ), '{}'::jsonb) else a.marks || coalesce((
       select jsonb_object_agg(q->>'number', 'wrong'::text)
       from jsonb_array_elements(a.questions) as q
       where coalesce(nullif(a.answers->>(q->>'number'),''),'') = ''
-    ), '{}'::jsonb),
+    ), '{}'::jsonb) end,
+    events = case when a.events @> '[{"kind":"six-choice-exam"}]'::jsonb
+      and (select count(*) filter (where a.answers->>(q->>'number') = q->'answers'->>0) from jsonb_array_elements(a.questions) as q) >= ceil(jsonb_array_length(a.questions) * 0.8)
+      and exists (select from jsonb_array_elements(a.questions) as q where a.answers->>(q->>'number') is distinct from q->'answers'->>0)
+      then a.events || jsonb_build_array(jsonb_build_object('kind','remedial-start','at',clock_timestamp())) else a.events end,
+    deadline = case when a.events @> '[{"kind":"six-choice-exam"}]'::jsonb then null else a.deadline end,
     submitted_at = a.deadline + coalesce(
       least(a.pause_remaining * interval '1 millisecond', greatest(interval '0', clock_timestamp() - a.paused_at)),
       interval '0'

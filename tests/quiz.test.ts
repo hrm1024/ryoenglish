@@ -44,18 +44,31 @@ test("苦手単語には回答済みの誤答とシート登録語だけを含�
   assert.deepEqual(numbers, [1, 5, 7]);
 });
 
-test("150問で105点が合格、△は加点、保留があれば合否確定前", () => {
+test("80%以上が合格、△は加点、保留があれば合否確定前", () => {
   const questions = Array.from({ length: 150 }, (_, i) => word(i + 1, ["意味"]));
   const marks = Object.fromEntries(questions.map((question) => [
-    question.number, question.number <= 104 ? "correct" : question.number === 105 ? "partial" : "wrong",
+    question.number, question.number <= 119 ? "correct" : question.number === 120 ? "partial" : "wrong",
   ] as const));
-  assert.equal(tally(questions, marks).score, 105);
+  assert.equal(tally(questions, marks).score, 120);
   assert.equal(tally(questions, marks).passed, true);
-  assert.equal(tally(questions, { ...marks, 105: "wrong" }).passed, false);
+  assert.equal(tally(questions, { ...marks, 120: "wrong" }).passed, false);
   delete marks[150];
   assert.equal(tally(questions, marks).pending, 1);
   assert.equal(tally(questions, marks).passed, false);
-  assert.deepEqual([50, 75, 100, 150, 200].map(minutesFor), [13, 19, 25, 38, 50]);
+  assert.deepEqual([50, 75, 100, 150, 200].map(minutesFor), [9, 13, 17, 25, 34]);
+});
+
+test("100問の合格判定は80問以上を必要とし、6択を生成する", () => {
+  const entries = Array.from({ length: 100 }, (_, index) => word(index + 1, [`meaning-${index + 1}`]));
+  const pool = Array.from({ length: 110 }, (_, index) => word(index + 1, [`meaning-${index + 1}`]));
+  const questions = makeQuestions(entries, pool, false);
+  assert.equal(questions.length, 100);
+  const sixChoice = makeQuestions(entries.slice(0, 1), pool, false, 6);
+  assert.equal(sixChoice[0].options?.length, 6);
+  const marks80 = Object.fromEntries(questions.map((question, index) => [question.number, index < 80 ? "correct" : "wrong"] as const));
+  const marks79 = Object.fromEntries(questions.map((question, index) => [question.number, index < 79 ? "correct" : "wrong"] as const));
+  assert.equal(tally(questions, marks80).passed, true);
+  assert.equal(tally(questions, marks79).passed, false);
 });
 
 test("予定日の境界は日本時間を使う", () => {
