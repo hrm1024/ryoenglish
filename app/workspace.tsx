@@ -92,7 +92,19 @@ function formatJstDateTime(value: string) {
   }).format(new Date(value));
 }
 
-function Countdown() {
+function completedWordCount(assignments: Assignment[], attempts: Summary[]) {
+  const completedAssignments = new Set(attempts
+    .filter((attempt) => !attempt.practice && attempt.status === "final" && attempt.passed)
+    .map((attempt) => attempt.assignment));
+  const completedNumbers = new Set(assignments
+    .filter((assignment) => completedAssignments.has(assignment.id))
+    .flatMap((assignment) => assignment.numbers));
+  let count = 0;
+  while (count < 2000 && completedNumbers.has(count + 1)) count++;
+  return count;
+}
+
+function Countdown({ learnedWords }: { learnedWords?: number }) {
   const [days, setDays] = useState<number | null>(null);
   useEffect(() => {
     const refresh = () => setDays((Date.parse("2027-01-15") - Date.parse(todayJst())) / 86_400_000);
@@ -104,6 +116,11 @@ function Countdown() {
     <p>英検2級 本番まで</p>
     <h1>{days === null ? "…" : days > 0 ? <>あと <strong>{days}</strong> 日</> : days === 0 ? "英検本番 当日！" : "英検本番 終了"}</h1>
     <p>2027年1月15日（金）</p>
+    {learnedWords !== undefined && <div className="hero-learning-progress">
+      <span>テスト完了済み単語</span>
+      <strong>{learnedWords}</strong><span> / 2,000語</span>
+      <progress max={2000} value={learnedWords} aria-label={`テスト完了済み単語 ${learnedWords} / 2,000語`} />
+    </div>}
   </section>;
 }
 
@@ -528,6 +545,9 @@ export function Workspace() {
     return `${month}月${day}日英単語テスト(${test.attempt_number})`;
   };
   const available = overview?.assignments.filter((assignment) => !assignment.withdrawn) ?? [];
+  const learnedWords = role === "learner" && overview
+    ? completedWordCount(overview.assignments, overview.attempts)
+    : undefined;
 
   return <main>
     <header className="site-header"><div className="brand">Ryo <span>English</span></div>
@@ -558,7 +578,7 @@ export function Workspace() {
       : role === "learner" && !attempt && dictionaryOpen
         ? <VocabDictionary onClose={() => setDictionaryOpen(false)} />
       : role && !attempt && <>
-      <Countdown />
+      <Countdown learnedWords={learnedWords} />
       {role === "admin" && <div className="grid">
         <section className="card"><h2>単語データの一括登録</h2><p className="muted">登録済み {overview?.count ?? "…"}語</p>
           <form onSubmit={importEntries}>

@@ -237,7 +237,7 @@ export async function GET(request: NextRequest) {
     const assignmentQuery = viewer.db.from("assignments").select("*").order("date", { ascending: false }).limit(100);
     const attemptQuery = viewer.db.from("attempts").select("*").order("started_at", { ascending: false }).limit(60);
     const [assigned, history, count] = await Promise.all([
-      viewer.role === "learner" ? assignmentQuery.eq("withdrawn", false) : assignmentQuery,
+      assignmentQuery,
       viewer.role === "learner" ? attemptQuery.eq("learner", viewer.id) : attemptQuery,
       viewer.role === "admin" ? viewer.db.from("entries").select("number", { count: "exact", head: true }) : null,
     ]);
