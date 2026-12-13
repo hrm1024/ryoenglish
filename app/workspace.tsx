@@ -590,7 +590,7 @@ export function Workspace() {
       </section>}
       <section className="card"><h2>受験履歴</h2>
         {overview?.attempts.map((test) => <div className="history" key={test.id}>
-          <div><strong>{attemptLabels(test)}</strong> <span className="muted">{test.started_at.slice(0, 10)}</span>
+          <div><strong>{attemptLabels(test)}</strong> <span className="muted">{new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(test.started_at))}</span>
             <p>{test.status === "active" ? test.phase === "remedial" ? "合格 · 誤答復習中" : test.phase === "remedial-ready" ? "合格 · 誤答確認待ち" : "受験中" : test.status === "invalid" ? "無効" :
               `${test.score} / ${test.total}点 · ${test.status === "review" ? `保留 ${test.pending}件` : test.practice ? "完了" : test.passed ? "合格" : "不合格"}`}</p></div>
           {test.status === "active" && role === "learner" && !test.practice
@@ -729,7 +729,7 @@ export function Workspace() {
           <p>{attempt.score}/{attempt.total}点 · 最後までよく頑張りました👏</p>
         </div> : attempt.examMode && role === "admin" ? null : <p>{attempt.status === "invalid" ? `無効 · ${attempt.invalid_reason}`
           : attempt.practice ? "完了" : attempt.passed ? "合格" : "不合格"}</p>}
-        {(!attempt.examMode || role === "learner") && <p>○ {attempt.correct}　△ {attempt.partial}　× {attempt.wrong}</p>}
+        {(!attempt.examMode || role === "learner") && <p>○ {attempt.correct}{attempt.examMode ? "" : `　△ ${attempt.partial}`}　× {attempt.wrong}</p>}
         {attempt.examMode && attempt.status === "final" && !attempt.passed && role === "learner" && <button className="secondary" onClick={() => {
           const assignment = overview?.assignments.find((item) => item.id === attempt.assignment);
           setAttempt(null); setConfirm(assignment ?? null);
