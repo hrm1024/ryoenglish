@@ -73,8 +73,8 @@ export function makeQuestions(entries: Entry[], pool: Entry[], practice: boolean
   });
 }
 
-export const secondsFor = (count: number) => count * 10;
-export const minutesFor = (count: number) => Math.ceil(secondsFor(count) / 60);
+export const secondsFor = (_count: number) => 20 * 60;
+export const minutesFor = (_count: number) => 20;
 
 export function tally(questions: Question[], marks: Record<string, Mark>) {
   const pending = questions.filter(({ number }) => !marks[number]).length;
@@ -91,13 +91,14 @@ export function report(attempt: Attempt) {
   const { id, assignment, practice, attempt_number, status, started_at, submitted_at, invalid_reason } = attempt;
   const examMode = !practice && attempt.events.some((event) => event.kind === "six-choice-exam");
   const remediation = examMode && attempt.events.some((event) => event.kind === "remedial-start");
+  const remedialStarted = attempt.events.some((event) => event.kind === "remedial-begin");
   const remedialNumbers = remediation
     ? attempt.questions.filter((question) => attempt.marks[question.number] === "wrong"
       && !attempt.events.some((event) => event.kind === "remedial-answer" && event.number === question.number && event.correct)).map(({ number }) => number)
     : [];
   return {
     id, assignment, practice, attempt_number, status, started_at, submitted_at, invalid_reason,
-    examMode, phase: remediation ? remedialNumbers.length ? "remedial" : "complete" : status === "active" ? "exam" : "complete",
+    examMode, phase: remediation ? remedialNumbers.length ? remedialStarted ? "remedial" : "remedial-ready" : "complete" : status === "active" ? "exam" : "complete",
     remedialNumbers,
     ...tally(attempt.questions, status === "active" && !practice && !submitted_at ? {} : attempt.marks),
   };

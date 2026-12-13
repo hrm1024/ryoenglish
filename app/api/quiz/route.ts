@@ -25,6 +25,7 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("answer"), id: uuid, device: uuid, position: z.number().int().min(0), value: z.string().max(240) }),
   z.object({ action: z.literal("position"), id: uuid, device: uuid, position: z.number().int().min(0) }),
   z.object({ action: z.literal("submit"), id: uuid, device: uuid }),
+  z.object({ action: z.literal("remedial-begin"), id: uuid, device: uuid }),
   z.object({ action: z.literal("abandon"), id: uuid, device: uuid }),
   z.object({ action: z.literal("event"), id: uuid, device: uuid, kind: z.enum(["tab-hidden", "fullscreen-exit", "camera-stop", "camera-resume", "offline", "online"]) }),
   z.object({ action: z.literal("pause"), id: uuid, paused: z.boolean() }),
@@ -57,6 +58,7 @@ function detail(attempt: Attempt, admin: boolean) {
   const summary = report(attempt);
   const examMode = summary.examMode;
   const remedial = summary.phase === "remedial";
+  const remedialReady = summary.phase === "remedial-ready";
   const remedialNumbers = summary.remedialNumbers as number[];
   const lastRemedial = attempt.events.filter((event) => event.kind === "remedial-answer");
   const now = Date.now();
@@ -65,10 +67,10 @@ function detail(attempt: Attempt, admin: boolean) {
   const questions = attempt.questions.map((question, index) => {
     const marked = question.number in attempt.marks;
     const last = lastRemedial.filter((event) => event.number === question.number).at(-1);
-    const revealed = !active || (attempt.practice && marked) || (remedial && !!last);
+    const revealed = !active || (attempt.practice && marked) || remedialReady || (remedial && !!last);
     return {
-      index, word: question.word, kana: question.kana,
-      example: !attempt.practice ? question.example : "", target: question.target,
+      index, page: question.page, word: question.word, kana: question.kana,
+      example: !attempt.practice ? question.example : "", example_translation: !attempt.practice ? question.example_translation : "", target: question.target,
       options: question.options, answer: admin && liveExam ? "" : attempt.answers[question.number] ?? "",
       remedialAnswer: last?.value ?? "", remedialMark: last ? last.correct ? "correct" : "wrong" : undefined,
       ...(!active || revealed || remedial ? { number: question.number } : {}),
@@ -323,6 +325,13 @@ export async function POST(request: NextRequest) {
       const patch = input.kind === "camera-stop" || input.kind === "camera-resume"
         ? pausePatch(attempt, "camera", input.kind === "camera-stop") : {};
       return json(detail(await update(viewer, attempt, { ...patch, events: logEvent(attempt, input.kind) }), false));
+    }
+    if (input.action === "remedial-begin") {
+      const summary = report(attempt);
+      if (!summary.examMode || summary.phase !== "remedial-ready") throw new RequestError("開始できる誤答復習がありません。", 409);
+      return json(detail(await update(viewer, attempt, {
+        events: logEvent(attempt, "remedial-begin"), position: 0,
+      }), false));
     }
     if (input.action === "submit") {
       if (attempt.practice) throw new RequestError("4択確認テストは全問の回答後に完了します。", 409);

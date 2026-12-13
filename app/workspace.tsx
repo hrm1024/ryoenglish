@@ -11,10 +11,10 @@ type Summary = {
   id: string; assignment: string; practice: boolean; attempt_number: number;
   status: "active" | "review" | "final" | "invalid"; score: number; total: number;
   pending: number; correct: number; partial: number; wrong: number; passed: boolean;
-  invalid_reason: string | null; started_at: string; examMode?: boolean; phase?: "exam" | "remedial" | "complete"; remedialNumbers?: number[];
+  invalid_reason: string | null; started_at: string; examMode?: boolean; phase?: "exam" | "remedial-ready" | "remedial" | "complete"; remedialNumbers?: number[];
 };
 type Item = {
-  index: number; word: string; kana: string; page?: number | null; example: string; target: string;
+  index: number; word: string; kana: string; page?: number | null; example: string; example_translation?: string; target: string;
   options?: string[]; number?: number; expected?: string[]; explanation?: string;
   answer: string; mark?: Mark; remedialAnswer?: string; remedialMark?: Mark;
 };
@@ -125,7 +125,7 @@ export function Workspace() {
   const sessionVersion = useRef(0);
   const sessionCheck = useRef(0);
   const active = attempt?.status === "active";
-  const running = !!active && !attempt?.practice && attempt?.phase !== "remedial" && role === "learner";
+  const running = !!active && !attempt?.practice && attempt?.phase !== "remedial" && attempt?.phase !== "remedial-ready" && role === "learner";
   const activeId = attempt?.id;
 
   const load = useCallback(async () => {
@@ -354,12 +354,12 @@ export function Workspace() {
       const unsent = readDrafts(id);
       draftRef.current = unsent;
       setDrafts(unsent);
-      if (data.phase === "remedial") setIndex(0);
+      if (data.phase === "remedial" || data.phase === "remedial-ready") setIndex(0);
       else if (data.status === "active" && data.practice) {
         const first = data.questions.findIndex((item) => !item.mark);
         setIndex(Math.max(0, first));
       } else setIndex(data.position);
-      if (role === "learner" && data.status === "active" && !data.practice && data.phase !== "remedial") {
+      if (role === "learner" && data.status === "active" && !data.practice && data.phase !== "remedial" && data.phase !== "remedial-ready") {
         sessionStorage.setItem("ryo-active", data.id);
         if (!cameraOn) await sendEvent(data.id, "camera-stop");
       }
@@ -454,7 +454,7 @@ export function Workspace() {
     else setIndex(index + 1);
   }
 
-  const item = attempt?.phase === "remedial"
+  const item = attempt?.phase === "remedial" || attempt?.phase === "remedial-ready"
     ? attempt.questions.find((question) => question.number === attempt.remedialNumbers?.[0])
     : attempt?.questions[index];
   const currentPosition = item?.index ?? index;
@@ -570,7 +570,7 @@ export function Workspace() {
           <div className="schedule" key={assignment.id}>
             <div><span className="muted">{assignment.date}{assignment.withdrawn ? " · 取り下げ済み" : ""}</span>
               <h3>{describe(assignment.numbers)}</h3>
-              <p>{assignment.numbers.length}語の範囲からランダム100問 · 6択 · 制限時間17分</p></div>
+              <p>{assignment.numbers.length}語の範囲からランダム100問 · 6択 · 制限時間20分</p></div>
             {assignment.date > today && role === "learner" && <p className="muted">本番テストは{assignment.date}から受験できます。暗記トレーニングは今日から使えます。</p>}
             {role === "learner" && <div className="row">
               <button className="secondary" disabled={busy || assignment.date > today || assignment.numbers.length < 100} onClick={() => setConfirm(assignment)}>テストを受ける</button>
@@ -581,7 +581,7 @@ export function Workspace() {
       {confirm && <section className="card consent">
         <h2>テストの開始確認</h2>
         {confirm.numbers.length < 100 && <p className="alert">この試験範囲は100語未満のため、テストを開始できません。管理者に範囲の確認を依頼してください。</p>}
-        <p>{describe(confirm.numbers)}の範囲から100問をランダムに出題します。各問題には見出し単語・発音ボタン・英語の例文が表示され、日本語の意味を6つの選択肢から選ぶ形式です。全100問を解き終えて提出すると採点します（制限時間17分）。</p>
+        <p>{describe(confirm.numbers)}の範囲から100問をランダムに出題します。各問題には見出し単語・発音ボタン・英語の例文が表示され、日本語の意味を6つの選択肢から選ぶ形式です。全100問を解き終えて提出すると採点します（制限時間20分）。</p>
         <p>80点以上で合格です。合格後は間違えた問題だけを正解するまで復習し、完了するとテスト終了です。80点未満の場合は不合格となり、再受験となります。</p>
         <p>受検中の状況を確認するため、テスト中はカメラを起動します。テスト画面から離れた場合や全画面表示を解除した場合も、受検状況の記録として履歴に残ります。カメラはテスト終了後に停止します。</p>
         <p>テストは時間内に全問回答して提出してください。時間切れの場合は未回答を不正解として採点します。</p>
@@ -591,11 +591,11 @@ export function Workspace() {
       <section className="card"><h2>受験履歴</h2>
         {overview?.attempts.map((test) => <div className="history" key={test.id}>
           <div><strong>{attemptLabels(test)}</strong> <span className="muted">{test.started_at.slice(0, 10)}</span>
-            <p>{test.status === "active" ? test.phase === "remedial" ? "合格 · 誤答復習中" : "受験中" : test.status === "invalid" ? "無効" :
+            <p>{test.status === "active" ? test.phase === "remedial" ? "合格 · 誤答復習中" : test.phase === "remedial-ready" ? "合格 · 誤答確認待ち" : "受験中" : test.status === "invalid" ? "無効" :
               `${test.score} / ${test.total}点 · ${test.status === "review" ? `保留 ${test.pending}件` : test.practice ? "完了" : test.passed ? "合格" : "不合格"}`}</p></div>
           {test.status === "active" && role === "learner" && !test.practice
             ? <button className="secondary" disabled={busy} onClick={() => void abandonExam(test.id)}>中止して無効にする</button>
-            : <button className="secondary" disabled={busy} onClick={() => void open(test.id)}>{test.status === "active" && role === "learner" ? test.phase === "remedial" ? "誤答復習を再開" : "途中から再開" : "詳細"}</button>}
+            : <button className="secondary" disabled={busy} onClick={() => void open(test.id)}>{test.status === "active" && role === "learner" ? test.phase === "remedial" ? "誤答復習を再開" : test.phase === "remedial-ready" ? "間違えた問題を確認" : "途中から再開" : "詳細"}</button>}
         </div>)}
         {!overview?.attempts.length && <p className="muted">受験履歴はまだありません。</p>}
       </section>
@@ -606,11 +606,11 @@ export function Workspace() {
         {attempt.sample && <p className="muted">自作サンプル · 市販の単語帳とは内容が異なります</p>}
         {active && <p>{role === "learner" && `第${index + 1}問 · `}{attempt.answeredCount} / {attempt.total}問 回答済み
           {attempt.practice && ` · ${attempt.score}点 · セット ${Math.floor(index / 30) + 1} / ${Math.ceil(attempt.total / 30)}`}</p>}</div>
-        {active && !attempt.practice && attempt.phase !== "remedial" && <strong className="timer" aria-label="残り時間">{timeText}</strong>}
+        {active && !attempt.practice && attempt.phase !== "remedial" && attempt.phase !== "remedial-ready" && <strong className="timer" aria-label="残り時間">{timeText}</strong>}
         {!running && <button className="quiet" onClick={closeDetail}>ホームへ</button>}
         {active && !attempt.practice && role === "learner" && <button className="quiet" disabled={busy} onClick={() => void abandonExam()}>中止してホーム画面に戻る（解いたデータは破棄されます）</button>}
       </div>
-      {active && !attempt.practice && attempt.phase !== "remedial" && <p className="muted">タイマー停止枠 残り {Math.max(0, Math.ceil((attempt.pauseRemaining - (attempt.paused ? elapsed : 0)) / 1000))}秒</p>}
+      {active && !attempt.practice && attempt.phase !== "remedial" && attempt.phase !== "remedial-ready" && <p className="muted">タイマー停止枠 残り {Math.max(0, Math.ceil((attempt.pauseRemaining - (attempt.paused ? elapsed : 0)) / 1000))}秒</p>}
       {active && role === "admin" && <><p>{attempt.paused ? "一時停止中" : "受験中"}</p>
         {!attempt.practice && <div className="row">
           <button onClick={() => void perform(async () => show(await mutate({ action: "pause", id: attempt.id, paused: true })))}>一時停止</button>
@@ -624,8 +624,29 @@ export function Workspace() {
       </div>}
       {running && (!cameraOn || attempt.paused || seconds === 0) && <p className="notice">{seconds === 0 ? "締切を確認しています。" : "テストは一時停止中です。"}</p>}
 
+      {active && role === "learner" && attempt.phase === "remedial-ready" && <section className="exam-remedial-intro">
+        <div className="notice" role="status"><h3>🎉 合格！すごいね！</h3>
+          <p>100問中 {attempt.score}問正解！よく頑張りました👏</p>
+          <p>間違えた {attempt.remedialNumbers?.length ?? 0}問を確認して、正解できるまで復習しよう。</p></div>
+        <h3>間違えた問題の確認</h3>
+        <div className="exam-mistakes">{attempt.questions.filter((question) => question.mark === "wrong").map((question) => <article className="study-word" key={question.number}>
+          <p className="muted">単語帳 #{question.number}{question.page ? ` · p.${question.page}` : ""}</p>
+          <h3>{question.word}</h3><p className="kana">{question.kana}</p>
+          <button type="button" className="secondary study-audio" onClick={() => {
+            if (!("speechSynthesis" in window)) return;
+            window.speechSynthesis.cancel(); const speech = new SpeechSynthesisUtterance(question.word); speech.lang = "en-US"; window.speechSynthesis.speak(speech);
+          }}>🔊 発音を聞く</button>
+          <p><strong>意味：</strong>{question.expected?.join("、") || "意味の登録なし"}</p>
+          {question.example && <p className="example">{question.target && question.example.includes(question.target) ? <>{question.example.slice(0, question.example.indexOf(question.target))}<strong>{question.target}</strong>{question.example.slice(question.example.indexOf(question.target) + question.target.length)}</> : question.example}</p>}
+          {question.example_translation && <p><strong>例文の日本語訳：</strong>{question.example_translation}</p>}
+        </article>)}</div>
+        <button disabled={busy} onClick={() => void perform(async () => {
+          const next = await mutate({ action: "remedial-begin", id: attempt.id });
+          setIndex(0); show(next);
+        })}>間違えた問題を解く</button>
+      </section>}
       {active && role === "learner" && attempt.phase === "remedial" && <div className="notice" role="status">
-        <strong>合格です。間違えた問題を復習しましょう。</strong>
+        <strong>💪 あと少し！間違えた問題をマスターしよう</strong>
         <p>復習 {attempt.remedialNumbers?.length ?? 0}問 · 初回得点 {attempt.score}/{attempt.total}点</p>
       </div>}
       {active && role === "learner" && item && (attempt.practice || attempt.phase === "remedial" || (cameraOn && !attempt.paused && seconds > 0)) && (
@@ -699,10 +720,13 @@ export function Workspace() {
 
       {!active && <>
         <p className="score">{attempt.score} <span>/ {attempt.total}点</span></p>
-        {attempt.status === "review" ? <div className="pending-result" role="status">
+        {attempt.status === "review" && !attempt.examMode ? <div className="pending-result" role="status">
           <strong>採点結果はまだ確定していません</strong>
           <p>管理者の採点待ち：{attempt.pending}問。採点が完了するまでお待ちください。</p>
           <p>明確に正解と判断できない回答は、誤判定を避けるため保留にしています。</p>
+        </div> : attempt.examMode && attempt.passed ? <div className="notice exam-final-cheer" role="status">
+          <strong>{attempt.events.some((event) => event.kind === "remedial-start") ? "🎊 間違えた問題も全部マスター！合格おめでとう！" : "🎉 合格！全問正解！すばらしい！"}</strong>
+          <p>{attempt.score}/{attempt.total}点 · 最後までよく頑張りました👏</p>
         </div> : <p>{attempt.status === "invalid" ? `無効 · ${attempt.invalid_reason}`
           : attempt.practice ? "完了" : attempt.passed ? "合格" : "不合格"}</p>}
         <p>○ {attempt.correct}　△ {attempt.partial}　× {attempt.wrong}</p>
@@ -714,12 +738,13 @@ export function Workspace() {
           <div className="results">{attempt.questions.map((question) => <div className="result" key={question.index}>
             <div><strong>#{question.number}　{question.word}</strong> <span className="muted">{question.kana}</span>{question.page && <span className="muted"> · p.{question.page}</span>}
               <p>回答 {question.answer || "未回答"}</p>
-              {(question.mark || role === "admin" || attempt.status === "review") && <p>正答 {question.expected?.join("、") || "登録なし"}</p>}
+              {(question.mark || role === "admin" || (attempt.status === "review" && !attempt.examMode)) && <p>正答 {question.expected?.join("、") || "登録なし"}</p>}
               {question.explanation && (question.mark || role === "admin") && <p className="muted">{question.explanation}</p>}
             </div>
             {role === "admin" && attempt.status !== "invalid" ? <label>判定<select name={String(question.number)} defaultValue={question.mark ?? ""}>
               <option value="">判定保留</option><option value="correct">○ 正解</option><option value="partial">△ 要復習</option><option value="wrong">× 不正解</option>
             </select></label> : <p className={question.mark ?? "muted"}>{question.mark ? markLabels[question.mark]
+              : attempt.examMode ? attempt.status === "invalid" ? "受験中止 · 採点対象外" : "未採点"
               : "判定保留中。手動採点されるまでお待ちください。"}</p>}
           </div>)}</div>
           {role === "admin" && attempt.status !== "invalid" && <button disabled={busy}>採点を保存</button>}
