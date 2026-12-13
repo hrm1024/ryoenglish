@@ -40,7 +40,7 @@ export function VocabDictionary({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     let active = true;
-    void fetch("/api/learning?source=range&range=1-500", { cache: "no-store" })
+    void fetch("/api/learning?source=range&range=1-550", { cache: "no-store" })
       .then(async (response) => {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error ?? "単語一覧を読み込めませんでした。");
@@ -60,7 +60,7 @@ export function VocabDictionary({ onClose }: { onClose: () => void }) {
   const visible = filtered.slice(page * pageSize, (page + 1) * pageSize);
 
   return <section className="card dictionary">
-    <div className="test-head"><div><h2>単語一覧</h2><p className="muted">単語帳番号1〜500 · {loading ? "読み込み中" : `${filtered.length}語`}</p></div><button className="quiet" onClick={onClose}>ホームに戻る</button></div>
+    <div className="test-head"><h2>単語一覧</h2><button className="quiet" onClick={onClose}>ホームに戻る</button></div>
     <label>番号・英単語・意味で検索<input value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} placeholder="例：101、qualify、資格" /></label>
     {error && <p className="alert" role="alert">{error}</p>}
     {!loading && !error && <>
