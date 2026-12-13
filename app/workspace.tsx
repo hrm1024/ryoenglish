@@ -85,6 +85,13 @@ function describe(numbers: number[]) {
   return ranges.join(" ＋ ");
 }
 
+function formatJstDateTime(value: string) {
+  return new Intl.DateTimeFormat("ja-JP", {
+    timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(new Date(value));
+}
+
 function Countdown() {
   const [days, setDays] = useState<number | null>(null);
   useEffect(() => {
@@ -457,6 +464,7 @@ export function Workspace() {
   const item = attempt?.phase === "remedial" || attempt?.phase === "remedial-ready"
     ? attempt.questions.find((question) => question.number === attempt.remedialNumbers?.[0])
     : attempt?.questions[index];
+  const attemptRange = attempt ? overview?.assignments.find((assignment) => assignment.id === attempt.assignment)?.numbers : undefined;
   const currentPosition = item?.index ?? index;
   const feedback = attempt?.practice ? item?.mark : undefined;
   useEffect(() => {
@@ -590,7 +598,7 @@ export function Workspace() {
       </section>}
       <section className="card"><h2>受験履歴</h2>
         {overview?.attempts.map((test) => <div className="history" key={test.id}>
-          <div><strong>{attemptLabels(test)}</strong> <span className="muted">{new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(test.started_at))}</span>
+          <div><strong>{attemptLabels(test)}</strong> <span className="muted">{formatJstDateTime(test.started_at)}</span>
             <p>{test.status === "active" ? test.phase === "remedial" ? "合格 · 誤答復習中" : test.phase === "remedial-ready" ? "合格 · 誤答確認待ち" : "受験中" : test.status === "invalid" ? "無効" :
               `${test.score} / ${test.total}点 · ${test.status === "review" ? `保留 ${test.pending}件` : test.practice ? "完了" : test.passed ? "合格" : "不合格"}`}</p></div>
           {test.status === "active" && role === "learner" && !test.practice
@@ -720,6 +728,11 @@ export function Workspace() {
 
       {!active && <>
         <p className="score">{attempt.score} <span>/ {attempt.total}点</span></p>
+        {attempt.examMode && <div className="exam-result-meta">
+          <p>受験日時：{formatJstDateTime(attempt.started_at)}</p>
+          <p>テスト範囲：{attemptRange?.length ? describe(attemptRange) : "範囲情報を取得できません"}</p>
+          <p>合格基準：80点以上</p>
+        </div>}
         {attempt.status === "review" && !attempt.examMode ? <div className="pending-result" role="status">
           <strong>採点結果はまだ確定していません</strong>
           <p>管理者の採点待ち：{attempt.pending}問。採点が完了するまでお待ちください。</p>
