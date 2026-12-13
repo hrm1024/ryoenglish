@@ -520,7 +520,13 @@ export function Workspace() {
     ? Math.max(0, Math.ceil((attempt.deadline - attempt.now - Math.max(0, elapsed - attempt.pauseRemaining * Number(attempt.paused))) / 1000))
     : 0;
   const timeText = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-  const attemptLabels = (test: Summary) => test.practice ? "単語トレーニング（４択問題のみ）" : `${test.examMode ? "本番6択テスト" : "本番記述式テスト"} 第${test.attempt_number}回`;
+  const attemptLabels = (test: Summary) => {
+    if (test.practice) return "単語トレーニング（４択問題のみ）";
+    if (!test.examMode) return `本番記述式テスト 第${test.attempt_number}回`;
+    const date = overview?.assignments.find((assignment) => assignment.id === test.assignment)?.date ?? test.started_at.slice(0, 10);
+    const [, month, day] = date.split("-").map(Number);
+    return `${month}月${day}日英単語テスト(${test.attempt_number})`;
+  };
   const available = overview?.assignments.filter((assignment) => !assignment.withdrawn) ?? [];
 
   return <main>
