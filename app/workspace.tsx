@@ -570,7 +570,7 @@ export function Workspace() {
           <div className="schedule" key={assignment.id}>
             <div><span className="muted">{assignment.date}{assignment.withdrawn ? " · 取り下げ済み" : ""}</span>
               <h3>{describe(assignment.numbers)}</h3>
-              <p>{assignment.numbers.length}語の範囲からランダム100問 · 6択 · 1問10秒（制限時間17分）</p></div>
+              <p>{assignment.numbers.length}語の範囲からランダム100問 · 6択 · 制限時間17分</p></div>
             {assignment.date > today && role === "learner" && <p className="muted">本番テストは{assignment.date}から受験できます。暗記トレーニングは今日から使えます。</p>}
             {role === "learner" && <div className="row">
               <button className="secondary" disabled={busy || assignment.date > today || assignment.numbers.length < 100} onClick={() => setConfirm(assignment)}>テストを受ける</button>
@@ -581,10 +581,10 @@ export function Workspace() {
       {confirm && <section className="card consent">
         <h2>テストの開始確認</h2>
         {confirm.numbers.length < 100 && <p className="alert">この試験範囲は100語未満のため、テストを開始できません。管理者に範囲の確認を依頼してください。</p>}
-        <p>{describe(confirm.numbers)}の範囲から100問をランダムに出題します。問題順と6つの選択肢の順番もランダムです。</p>
-        <p>問題には見出し単語、発音ボタン、英語の例文が表示されます。1問10秒、全100問を解き終えて提出すると採点します。</p>
-        <p>80点以上で合格です。合格後は間違えた問題だけを正解するまで復習し、完了するとテスト終了です。80点未満の場合は、同じ試験範囲から改めて100問を出題して再受験できます。</p>
+        <p>{describe(confirm.numbers)}の範囲から100問をランダムに出題します。各問題には見出し単語・発音ボタン・英語の例文が表示され、日本語の意味を6つの選択肢から選ぶ形式です。全100問を解き終えて提出すると採点します（制限時間17分）。</p>
+        <p>80点以上で合格です。合格後は間違えた問題だけを正解するまで復習し、完了するとテスト終了です。80点未満の場合は不合格となり、再受験となります。</p>
         <p>受検中の状況を確認するため、テスト中はカメラを起動します。テスト画面から離れた場合や全画面表示を解除した場合も、受検状況の記録として履歴に残ります。カメラはテスト終了後に停止します。</p>
+        <p>今後、カメラ映像を管理者へリアルタイムで配信し、録画を記録する機能を追加する予定です。現在は映像の配信・録画は行っていません。</p>
         <p>テストは時間内に全問回答して提出してください。時間切れの場合は未回答を不正解として採点します。</p>
         <div className="row"><button disabled={busy || confirm.numbers.length < 100} onClick={() => void begin(confirm, false)}>同意してカメラを起動</button>
           <button className="secondary" onClick={() => setConfirm(null)}>キャンセル</button></div>
