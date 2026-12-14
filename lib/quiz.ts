@@ -2,7 +2,7 @@ export type Role = "admin" | "learner";
 export type Mark = "correct" | "partial" | "wrong";
 export type Entry = {
   number: number; page?: number | null; word: string; kana: string; answers: string[]; aliases: string[];
-  ipa?: string; part_of_speech?: string; example_translation?: string; contextual_meaning?: string;
+  ipa?: string; part_of_speech?: string; example_translation?: string; example_translation_targets?: string[]; contextual_meaning?: string;
   study_explanation?: string; memory_hint?: string;
   example: string; target: string; explanation: string; source: "sample" | "permitted";
 };

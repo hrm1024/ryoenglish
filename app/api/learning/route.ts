@@ -71,10 +71,10 @@ async function resolveScope(viewer: Viewer, source: StudySource, range: string) 
   const missing = requested.filter((number) => !byNumber.has(number));
   const words = requested.filter((number) => byNumber.has(number)).map((number) => byNumber.get(number)!)
     .sort((a, b) => a.number - b.number)
-    .map(({ number, page, word, kana, ipa, part_of_speech, answers, example, target, example_translation, contextual_meaning, explanation, study_explanation, memory_hint }) => ({
+    .map(({ number, page, word, kana, ipa, part_of_speech, answers, example, target, example_translation, example_translation_targets, contextual_meaning, explanation, study_explanation, memory_hint }) => ({
       number, page, word, kana, ipa, part_of_speech,
       answers: contextual_meaning ? [...new Set([...answers, contextual_meaning])] : answers, example, target,
-      example_translation, contextual_meaning, explanation, study_explanation, memory_hint,
+      example_translation, example_translation_targets, contextual_meaning, explanation, study_explanation, memory_hint,
     } satisfies StudyWord));
   return { requested, missing, words, sourceLabel };
 }

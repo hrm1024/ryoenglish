@@ -10,6 +10,7 @@ type Word = {
   answers: string[];
   example: string;
   example_translation: string;
+  example_translation_targets: string[];
   contextual_meaning: string;
 };
 
@@ -24,11 +25,33 @@ function targetForm(word: string, sentence: string) {
   return "";
 }
 
-function emphasized(text: string, target: string) {
-  if (!target) return text;
-  const index = text.toLowerCase().indexOf(target.toLowerCase());
-  if (index < 0) return text;
-  return <>{text.slice(0, index)}<mark>{text.slice(index, index + target.length)}</mark>{text.slice(index + target.length)}</>;
+function emphasized(text: string, target: string | string[]) {
+  const targets = [...new Set((Array.isArray(target) ? target : [target]).map((value) => value.trim()).filter(Boolean))];
+  const lowerText = text.toLocaleLowerCase();
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (const value of targets) {
+    const needle = value.toLocaleLowerCase();
+    let from = 0;
+    while (needle && from < text.length) {
+      const start = lowerText.indexOf(needle, from);
+      if (start < 0) break;
+      ranges.push({ start, end: start + value.length });
+      from = start + value.length;
+    }
+  }
+  ranges.sort((a, b) => a.start - b.start || b.end - a.end);
+  const merged = ranges.reduce<Array<{ start: number; end: number }>>((result, range) => {
+    const previous = result.at(-1);
+    if (previous && range.start <= previous.end) previous.end = Math.max(previous.end, range.end);
+    else result.push({ ...range });
+    return result;
+  }, []);
+  if (!merged.length) return text;
+  return <>{merged.map((range, index) => <span key={`${range.start}-${range.end}`}>
+    {index === 0 ? text.slice(0, range.start) : text.slice(merged[index - 1].end, range.start)}
+    <mark>{text.slice(range.start, range.end)}</mark>
+    {index === merged.length - 1 ? text.slice(range.end) : null}
+  </span>)}</>;
 }
 
 export function VocabDictionary({ onClose }: { onClose: () => void }) {
@@ -78,7 +101,7 @@ export function VocabDictionary({ onClose }: { onClose: () => void }) {
           <dl className="study-details">
             <dt>日本語の意味</dt><dd>{item.answers.join("、")}</dd>
             <dt>原本の例文</dt><dd>{item.example ? emphasized(item.example, target) : <span className="muted">未登録</span>}</dd>
-            <dt>例文の日本語訳</dt><dd>{item.example_translation ? emphasized(item.example_translation, item.contextual_meaning) : <span className="muted">未登録</span>}</dd>
+            <dt>例文の日本語訳</dt><dd>{item.example_translation ? emphasized(item.example_translation, item.example_translation_targets) : <span className="muted">未登録</span>}</dd>
           </dl>
         </article>;
       })}</div>
