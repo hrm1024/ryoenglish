@@ -63,7 +63,7 @@ export function VocabDictionary({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     let active = true;
-    void fetch("/api/learning?source=range&range=1-672", { cache: "no-store" })
+    void fetch("/api/learning?source=range&range=1-2020", { cache: "no-store" })
       .then(async (response) => {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error ?? "単語一覧を読み込めませんでした。");
