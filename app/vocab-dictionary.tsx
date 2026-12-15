@@ -15,6 +15,25 @@ type Word = {
 };
 
 const pageSize = 50;
+const rangeSeparator = /[-〜～–]/u;
+
+function parseNumberRanges(value: string) {
+  const input = value.trim();
+  if (!input) return { ranges: [] as Array<[number, number]>, error: "" };
+  const ranges: Array<[number, number]> = [];
+  for (const part of input.split(/[、,]/u).map((item) => item.trim())) {
+    const pieces = part.split(rangeSeparator).map((item) => item.trim());
+    if (pieces.length !== 2 || pieces.some((item) => !/^\d+$/u.test(item))) {
+      return { ranges: [] as Array<[number, number]>, error: "範囲は「1-100, 301-500」の形式で入力してください。" };
+    }
+    const [start, end] = pieces.map(Number);
+    if (start < 1 || end > 2020 || start > end) {
+      return { ranges: [] as Array<[number, number]>, error: "番号は1〜2020の範囲で、開始番号から終了番号の順に入力してください。" };
+    }
+    ranges.push([start, end]);
+  }
+  return { ranges, error: "" };
+}
 
 function targetForm(word: string, sentence: string) {
   const forms = [word, `${word}s`, `${word}es`, `${word}ed`, `${word}ing`, `${word}d`];
@@ -57,6 +76,7 @@ function emphasized(text: string, target: string | string[]) {
 export function VocabDictionary({ onClose }: { onClose: () => void }) {
   const [words, setWords] = useState<Word[]>([]);
   const [query, setQuery] = useState("");
+  const [numberRange, setNumberRange] = useState("");
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -74,17 +94,24 @@ export function VocabDictionary({ onClose }: { onClose: () => void }) {
     return () => { active = false; };
   }, []);
 
+  const parsedRange = parseNumberRanges(numberRange);
   const filtered = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
-    if (!needle) return words;
-    return words.filter((word) => `${word.number} ${word.word} ${word.kana} ${word.answers.join(" ")} ${word.example} ${word.example_translation}`.toLocaleLowerCase().includes(needle));
-  }, [query, words]);
+    return words.filter((word) => {
+      const matchesRange = !parsedRange.error && (!parsedRange.ranges.length || parsedRange.ranges.some(([start, end]) => word.number >= start && word.number <= end));
+      const matchesQuery = !needle || `${word.number} ${word.word} ${word.kana} ${word.answers.join(" ")} ${word.example} ${word.example_translation}`.toLocaleLowerCase().includes(needle);
+      return matchesRange && matchesQuery;
+    });
+  }, [parsedRange.ranges, query, words]);
   const pageCount = Math.ceil(filtered.length / pageSize);
   const visible = filtered.slice(page * pageSize, (page + 1) * pageSize);
 
   return <section className="card dictionary">
     <div className="test-head"><h2>単語一覧</h2><button className="quiet" onClick={onClose}>ホームに戻る</button></div>
     <label>番号・英単語・意味で検索<input value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} placeholder="例：101、qualify、資格" /></label>
+    <label>単語番号の範囲で絞り込み<input value={numberRange} onChange={(event) => { setNumberRange(event.target.value); setPage(0); }} placeholder="例：1-100, 301-500" aria-describedby="dictionary-range-hint dictionary-range-error" /></label>
+    <p className="muted" id="dictionary-range-hint">複数の範囲はカンマで区切ってください。空欄なら全単語を表示します。</p>
+    {parsedRange.error && <p className="alert" id="dictionary-range-error" role="alert">{parsedRange.error}</p>}
     {error && <p className="alert" role="alert">{error}</p>}
     {!loading && !error && <>
       <p className="muted">{filtered.length ? `${page * pageSize + 1}〜${Math.min((page + 1) * pageSize, filtered.length)} / ${filtered.length}語` : "該当する単語がありません。"}</p>
