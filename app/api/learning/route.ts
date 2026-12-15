@@ -16,9 +16,15 @@ const postSchema = z.discriminatedUnion("action", [
 type Viewer = Awaited<ReturnType<typeof identity>>;
 
 async function allEntries(viewer: Viewer) {
-  const { data, error } = await viewer.db.from("entries").select("*").order("number").limit(2020);
-  if (error) throw new RequestError("単語データを読み込めませんでした。", 503);
-  return data as Entry[];
+  const entries: Entry[] = [];
+  const pageSize = 1000;
+  for (let offset = 0; offset < 2020; offset += pageSize) {
+    const { data, error } = await viewer.db.from("entries").select("*").order("number").range(offset, Math.min(offset + pageSize - 1, 2019));
+    if (error) throw new RequestError("単語データを読み込めませんでした。", 503);
+    entries.push(...(data as Entry[]));
+    if (data.length < pageSize) break;
+  }
+  return entries;
 }
 
 async function histories(viewer: Viewer) {
