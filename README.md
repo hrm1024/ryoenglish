@@ -1,45 +1,45 @@
 # Ryo English
 
-家族2人で使う英検2級の単語テスト。Next.js App RouterとTypeScript、Supabase Free、Vercel Hobbyを想定しています。
+家族内で使う、英検2級の単語学習アプリです。現行の本番テストは、指定範囲から100問を出す6択式で、20分・80%以上合格です。合格後は間違えた問題を正解するまで復習します。
 
-## セットアップ
+アプリの全体像、画面、学習・採点仕様、実装状況、既知の制約は [仕様書.md](./仕様書.md) を参照してください。仕様と古い資料の記述が異なる場合、現行仕様の正本は `仕様書.md` です。
 
-1. Node.js 24を用意し、`npm ci` を実行します。
-2. SupabaseのFreeプロジェクトで、SQL Editorから `db/schema.sql`、`db/login-guard.sql`、`db/schedule.sql` の順に実行します。締切処理と古い記録の削除を行うCronジョブが稼働していることを確認します。
-3. Supabase Authの一般ユーザー登録を無効にします。DashboardのAuthenticationで管理者・学習者を1人ずつ事前作成し、作成したUUIDを以下の対応表に登録します。画面ではパスワードだけを入力し、受験者用と管理者用で異なるパスワードを使います。サーバー内部のアカウント識別子を変更する場合は `RYO_LEARNER_EMAIL` と `RYO_ADMIN_EMAIL` を設定します。
+## 技術構成
 
-   ```sql
-   insert into public.app_users (id, role) values
-     ('管理者のUUID', 'admin'),
-     ('学習者のUUID', 'learner');
-   ```
+- Node.js 24、Next.js App Router、React、TypeScript
+- Supabase Auth / PostgreSQL
+- VercelへのProductionデプロイ
+- AI採点、PWA、管理者へのカメラ映像配信・録画は未実装
 
-4. `.env.example` を `.env.local` にコピーし、SupabaseのプロジェクトURL、publishable key、secret keyを設定します。secret keyはサーバー専用です。
-5. `npm run dev` を実行して、表示されたlocalhostのURLを開きます。
+料金プランや無料枠の現況はプロバイダーの管理画面で確認してください。このリポジトリから無料運用や自動課金防止が保証されるものではありません。
 
-専用DBで2アカウントの作成と対応表への登録が済んだら、`db/close-signup.sql` でも新規作成を制止できます。この設定後にアカウントを追加する場合は、管理者が一時的に制止を解除した状態で作成し、設定を戻します。既存アカウントのサインインは引き続き利用できます。
+## ローカル開発
 
-## 今日の150問を自作サンプルで開始
+1. Node.js 24を用意して `npm ci` を実行します。
+2. 専用のSupabaseプロジェクトで `db/schema.sql` と必要な移行SQLを適用し、Authユーザーと `app_users` のroleを用意します。SQL適用順・公開登録停止・本番初期化の詳細は作業前に管理者が確認してください。
+3. `.env.example` を `.env.local` にコピーし、Supabase URL、publishable key、secret keyを設定します。secret keyはサーバー専用で、`NEXT_PUBLIC_` を付けません。
+4. `npm run dev` で起動します。
 
-- `npm run sample` で `private/sample-150.json` を生成します。番号は101〜200と451〜500を使用しますが、内容は自作フレーズです。市販教材の番号と語句の対応は再現していません。
-- 管理者でログインし、「単語データの一括登録」でJSONを選び、出典を「自作サンプル」にして登録します。
-- テスト日を `2026-12-12`、範囲を `101-200, 451-500` として保存します。
-- 学習者でログインして4択または記述を開始します。記述はPCでカメラを許可してから開始します。
-- 一致しない記述は管理者の採点待ちになります。保留がなければ得点と合否を自動確定し、確定後も管理者が修正できます。
+環境変数名:
 
-## データ形式
+- 必須: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`
+- 任意: `RYO_LEARNER_EMAIL`, `RYO_ADMIN_EMAIL`, `APP_ORIGIN`
 
-JSON配列の各要素に `number`（1〜2020）、`word`、`answers`（日本語の正解候補の配列）を指定します。`kana`、`aliases`、`example`、`target`、`explanation` は任意です。`target` は実際の例文に含まれる表記を使います。元番号が同じ行の登録は更新になります。利用条件を確認できたデータだけを実教材として登録し、実教材・バックアップ・接続情報はGitに追加しないでください。
+実教材・個人データ・秘密情報をローカル環境以外へコピーしないでください。`private/` と環境ファイルはGit管理対象外です。教材データの利用条件は別途確認が必要です。
 
-## テストとデプロイ
+## データとテスト
 
-- `npm run lint`、`npm run typecheck`、`npm test`、`npm run build` を実行します。
-- Vercel Hobbyでこのリポジトリを取り込み、Productionに上記3つの環境変数を設定します。環境変数は `NEXT_PUBLIC_` 付きにしません。プレビューには本番DBのキーを設定しません。
-- Vercel MarketplaceのSupabase連携で作成する場合はFreeプランとProductionだけへの接続を確認します。初期化を自動化する場合、接続値を格納したプロジェクト外の環境ファイルを `node --env-file PATH scripts/setup-production.mjs` に渡します。環境変数 `RYO_CONFIRM_FREE_PROJECT` には専用Freeプロジェクトのホスト名を設定します。`RYO_LOAD_SAMPLE=1` で自作データを追加できます。生成されたアカウント情報はユーザーのローカル領域に保存されます。
-- ブラウザー画面は `npm run dev -- --hostname 127.0.0.1 --port 3012` で起動し、別端末のターミナルで `node scripts/check-browser.mjs` を実行すると、模擬APIと模擬カメラで一巡を確認できます。本番のDB・認証・カメラは別途確認します。
-- 本番URLで管理者・学習者を切り替えて操作し、学習者から管理者機能を利用できないこと、記述受験中の応答に正解が含まれないこと、終了後にカメラが停止することを確認します。
-- 定期的にDBを暗号化して保管し、別の検証環境で復元を確認します。サービスの障害時は購入済みの紙の教材で継続し、復旧後に必要な記録を反映します。
+教材データは番号1〜2,020を主キーとしてJSONで管理APIから登録します。DB登録総数は本番環境で別途確認してください。自作サンプルデータは `npm run sample` で生成できます。
 
-## 段階公開
+利用可能な開発コマンド:
 
-最初の版は登録・範囲指定・4択・記述・採点・受験履歴・再受験を中心とします。5語ずつのトレーニング、詳細な学習管理、遠隔映像と画面共有、AI採点、PWAは後続の実装対象です。
+- `npm run lint`
+- `npm run typecheck`
+- `npm test`
+- `npm run build`
+
+本番環境での認証・DB・ブラウザー権限・カメラ動作は、ローカルの模擬テストとは別に確認します。テスト・デプロイの実施状況は `仕様書.md` とGit履歴を参照してください。
+
+## 過去資料
+
+`実装計画.md` はロードマップ、`採点検証計画.md` は未採用の採点改善案、`採点機能現状調査.md` は記述式時代の調査記録です。いずれも現行アプリ仕様の代わりにはなりません。
