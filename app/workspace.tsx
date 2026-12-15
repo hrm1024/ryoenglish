@@ -642,10 +642,6 @@ export function Workspace() {
         <div className="notice" role="status"><h3>🎉 合格！すごいね！</h3>
           <p>100問中 {attempt.score}問正解！よく頑張りました👏</p>
           <p>間違えた {attempt.remedialNumbers?.length ?? 0}問を確認して、正解できるまで復習しよう。</p></div>
-        <button disabled={busy} onClick={() => void perform(async () => {
-          const next = await mutate({ action: "remedial-begin", id: attempt.id });
-          setIndex(0); show(next);
-        })}>間違えた問題を解く</button>
         <h3>間違えた問題の確認</h3>
         <div className="exam-mistakes">{attempt.questions.filter((question) => question.mark === "wrong").map((question) => <article className="study-word" key={question.number}>
           <p className="muted">単語帳 #{question.number}{question.page ? ` · p.${question.page}` : ""}</p>
@@ -658,6 +654,10 @@ export function Workspace() {
           {question.example && <p className="example">{question.target && question.example.includes(question.target) ? <>{question.example.slice(0, question.example.indexOf(question.target))}<strong>{question.target}</strong>{question.example.slice(question.example.indexOf(question.target) + question.target.length)}</> : question.example}</p>}
           {question.example_translation && <p><strong>例文の日本語訳：</strong>{question.example_translation}</p>}
         </article>)}</div>
+        <button disabled={busy} onClick={() => void perform(async () => {
+          const next = await mutate({ action: "remedial-begin", id: attempt.id });
+          setIndex(0); show(next);
+        })}>間違えた問題を解く</button>
       </section>}
       {active && role === "learner" && attempt.phase === "remedial" && <div className="notice" role="status">
         <strong>💪 あと少し！間違えた問題をマスターしよう</strong>
