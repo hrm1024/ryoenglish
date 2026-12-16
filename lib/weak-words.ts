@@ -1,27 +1,57 @@
 export type WeakAttempt = {
+  id: string;
   status: string;
+  submitted_at: string | null;
   questions: Array<{ number: number }>;
-  answers: Record<string, string>;
   marks: Record<string, string>;
+  events: Array<{ kind: string; at?: string; range?: number[] }>;
 };
 
-export function collectWeakNumbers(
-  attempts: WeakAttempt[],
-  sessions: Array<{ miss_counts: Record<string, number> }>,
-  seededNumbers: number[] = [],
-) {
-  const weak = new Set(seededNumbers);
+export type PaperWeakEvent = {
+  number: number;
+  recorded_date: string | null;
+  test_id: string;
+};
+
+export type WeakWordHistory = {
+  number: number;
+  error_count: number;
+  paper_count: number;
+  six_choice_count: number;
+  last_error_date: string | null;
+};
+
+export function collectWeakWordHistory(attempts: WeakAttempt[], paperEvents: PaperWeakEvent[]) {
+  const byNumber = new Map<number, WeakWordHistory>();
+  const record = (number: number, kind: "paper" | "six-choice", date: string | null) => {
+    const current = byNumber.get(number) ?? {
+      number, error_count: 0, paper_count: 0, six_choice_count: 0, last_error_date: null,
+    };
+    current.error_count += 1;
+    if (kind === "paper") current.paper_count += 1;
+    else current.six_choice_count += 1;
+    if (date && (!current.last_error_date || date > current.last_error_date)) {
+      current.last_error_date = date;
+    }
+    byNumber.set(number, current);
+  };
+
+  for (const event of paperEvents) {
+    record(Number(event.number), "paper", event.recorded_date);
+  }
   for (const attempt of attempts) {
-    if (attempt.status === "invalid") continue;
+    if (attempt.status === "invalid" || !attempt.submitted_at
+      || !attempt.events?.some((event) => event.kind === "six-choice-exam")) continue;
     for (const question of attempt.questions ?? []) {
-      const answer = attempt.answers?.[question.number];
-      if (answer?.trim() && attempt.marks?.[question.number] === "wrong") weak.add(Number(question.number));
+      // Submit stores unanswered questions as wrong as well, so marks—not answer text—is authoritative.
+      if (attempt.marks?.[String(question.number)] === "wrong") {
+        record(Number(question.number), "six-choice", attempt.submitted_at);
+      }
     }
   }
-  for (const session of sessions) {
-    for (const [number, count] of Object.entries(session.miss_counts ?? {})) {
-      if (Number(count) > 0) weak.add(Number(number));
-    }
-  }
-  return [...weak].sort((a, b) => a - b);
+  return [...byNumber.values()].sort((a, b) => a.number - b.number);
+}
+
+export function collectWeakNumbers(attempts: WeakAttempt[], paperEvents: PaperWeakEvent[]) {
+  return collectWeakWordHistory(attempts, paperEvents).map(({ number }) => number);
 }

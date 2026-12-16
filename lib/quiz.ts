@@ -12,7 +12,7 @@ export type Attempt = {
   id: string; learner: string; assignment: string; practice: boolean; attempt_number: number;
   status: "active" | "review" | "final" | "invalid"; questions: Question[];
   answers: Record<string, string>; marks: Record<string, Mark>; revision: number;
-  events: { kind: string; at: string; number?: number; value?: string; correct?: boolean }[]; deadline: string | null; started_at: string;
+  events: { kind: string; at: string; number?: number; value?: string; correct?: boolean; range?: number[] }[]; deadline: string | null; started_at: string;
   submitted_at: string | null; position: number; device: string | null; paused_at: string | null;
   pause_remaining: number; pause_reason: string | null; invalid_reason: string | null;
   grade_history: { at: string; admin: string; previous: Record<string, Mark>; marks: Record<string, Mark> }[];

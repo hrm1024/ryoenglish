@@ -189,7 +189,10 @@ async function start(viewer: Viewer, input: Extract<Action, { action: "start" }>
     attempt_number: (latest?.attempt_number ?? 0) + 1, questions,
     deadline: input.practice ? null : new Date(Date.now() + 1000 * secondsFor(questions.length)).toISOString(),
     device: input.practice ? null : input.device,
-    events: input.practice ? [] : [{ kind: "camera-ready", at: new Date().toISOString() }, { kind: "six-choice-exam", at: new Date().toISOString() }],
+    events: input.practice ? [] : [
+      { kind: "camera-ready", at: new Date().toISOString() },
+      { kind: "six-choice-exam", at: new Date().toISOString(), range: [...assignment.numbers] },
+    ],
   }).select().single();
   if (createError?.code === "23505") throw new RequestError("すでに開始された受験があります。ホームを更新してください。", 409);
   check(createError);

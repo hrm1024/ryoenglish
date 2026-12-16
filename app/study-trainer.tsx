@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createQuiz, previewTraining, shuffle, splitIntoBatches, type StudyBatchSize, type StudyMode, type StudySource, type StudyState, type StudyWord } from "../lib/study";
 
-type Preview = { requested: number[]; missing: number[]; words: StudyWord[]; sourceLabel: string };
+type WeakStat = { number: number; error_count: number; paper_count: number; six_choice_count: number; last_error_date: string | null };
+type Preview = { requested: number[]; missing: number[]; words: StudyWord[]; sourceLabel: string; weakStats?: WeakStat[] };
 type Saved = { id: string; mode: StudyMode; source: StudySource; scope_numbers: number[]; batch_size: StudyBatchSize; status: "active" | "complete"; updated_at: string };
 type Current = { id: string; revision: number; state: StudyState };
 const pct = (correct: number, total: number) => total ? `${Math.round(correct * 100 / total)}%` : "—";
@@ -57,12 +58,14 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
   const [pace, setPace] = useState<StudyBatchSize>(5);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [allWeakWords, setAllWeakWords] = useState<StudyWord[]>([]);
+  const [weakStats, setWeakStats] = useState<WeakStat[]>([]);
   const [saved, setSaved] = useState<Saved[]>([]);
   const [current, setCurrent] = useState<Current | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const state = current?.state ?? null;
   const words = useMemo(() => new Map((state?.words ?? []).map((word) => [word.number, word])), [state?.words]);
+  const weakStatsByNumber = useMemo(() => new Map(weakStats.map((stat) => [stat.number, stat])), [weakStats]);
   const q = state?.quiz;
   const qItem = q?.questions[q.index];
   const qResponse = q?.responses[q.index];
@@ -73,7 +76,11 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
       const query = new URLSearchParams({ source: scope }); if (rangeValue.trim()) query.set("range", rangeValue);
       const response = await fetch(`/api/learning?${query}`, { cache: "no-store" }); const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "範囲を確認できませんでした。");
-      if (scope === "weak" && !rangeValue.trim()) setAllWeakWords((body as Preview).words);
+      if (scope === "weak") {
+        const weakPreview = body as Preview;
+        setWeakStats(weakPreview.weakStats ?? []);
+        if (!rangeValue.trim()) setAllWeakWords(weakPreview.words);
+      }
       setPreview(body as Preview);
     } catch (issue) { setPreview(null); setError((issue as Error).message); }
     finally { setBusy(false); }
@@ -234,7 +241,7 @@ export function StudyTrainer({ mode, onClose }: { mode: StudyMode; onClose: () =
       <button type="button" className="secondary" disabled={busy || (source === "range" && !range.trim())} onClick={() => void fetchPreview(source, range)}>範囲を確認</button>
       {preview && <div className="study-preview"><h3>開始前の確認</h3><p>範囲：{source === "range" ? ranges(preview.requested) : `${preview.sourceLabel} · ${ranges(preview.requested)}`}</p><p>合計語数 {preview.words.length}語 · セット数 {mode === "quiz-only" ? quizOnlyBatches.length : plan?.batchCount}</p>{mode === "quiz-only" ? <p>4択問題 {preview.words.length}問を、1セット{pace}問ずつランダムに出題します。</p> : <><p>小テスト合計 {plan?.quizQuestions}問 · 全範囲総復習 {plan?.finalReviewQuestions}問</p></>}{preview.missing.length > 0 && <p className="alert">未登録番号：{preview.missing.join("、")}</p>}{preview.words.length > 0 && !preview.missing.length && <button disabled={busy}>{mode === "quiz-only" ? "4択トレーニングを開始" : "学習を開始する"}</button>}</div>}
     </form> : <div className="study-preview">
-      {allWeakWords.length > 0 && <details className="study-weak-list"><summary>苦手単語一覧（{allWeakWords.length}語）</summary><ol>{allWeakWords.map((word) => <li key={word.number}>#{word.number} <strong>{word.word}</strong>{word.kana ? ` · ${word.kana}` : ""} — {word.answers.join("、")}</li>)}</ol></details>}
+      {allWeakWords.length > 0 && <details className="study-weak-list"><summary>苦手単語一覧（{allWeakWords.length}語）</summary><ol>{allWeakWords.map((word) => { const stat = weakStatsByNumber.get(word.number); return <li key={word.number}>#{word.number} <strong>{word.word}</strong>{word.kana ? ` · ${word.kana}` : ""} — {word.answers.join("、")}{stat && <span className="muted">（誤答 {stat.error_count}回：紙 {stat.paper_count}回・6択 {stat.six_choice_count}回／最終記録日 {stat.last_error_date ?? "記録なし"}）</span>}</li>; })}</ol></details>}
       <label>単語帳番号の範囲（空欄なら全苦手単語）<input value={range} onChange={(event) => { setRange(event.target.value); setPreview(null); }} placeholder="例：1-100 または 1-100, 301-350" /></label>
       <label>1セットの出題数<select value={pace} onChange={(event) => { const value = Number(event.target.value) as 5 | 10; setPace(value); try { localStorage.setItem("ryo-weak-batch-size", String(value)); } catch { /* Session stores this setting. */ } }}><option value={5}>5問ずつ</option><option value={10}>10問ずつ</option></select></label>
       <button type="button" className="secondary" disabled={busy} onClick={() => void fetchPreview("weak", range)}>対象を確認</button>

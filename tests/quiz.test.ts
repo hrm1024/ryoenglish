@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { exactMark, makeQuestions, minutesFor, parseRanges, tally, todayJst, type Entry } from "../lib/quiz";
-import { collectWeakNumbers } from "../lib/weak-words";
+import { collectWeakNumbers, collectWeakWordHistory, type PaperWeakEvent, type WeakAttempt } from "../lib/weak-words";
 
 const word = (number: number, answers: string[], aliases: string[] = []): Entry => ({
   number, answers, aliases, word: `word${number}`, kana: "", example: "", target: "",
@@ -36,12 +36,23 @@ test("4択で登録済みの意味が重複しない", () => {
   assert.throws(() => makeQuestions([target], all.slice(0, 3), true));
 });
 
-test("苦手単語には回答済みの誤答とシート登録語だけを含め、未回答と無効受験は除外する", () => {
-  const numbers = collectWeakNumbers([
-    { status: "final", questions: [{ number: 1 }, { number: 2 }, { number: 3 }], answers: { 1: "誤答", 3: "正答" }, marks: { 1: "wrong", 2: "wrong", 3: "correct" } },
-    { status: "invalid", questions: [{ number: 4 }], answers: { 4: "誤答" }, marks: { 4: "wrong" } },
-  ], [{ miss_counts: { "5": 2, "6": 0 } }], [7]);
-  assert.deepEqual(numbers, [1, 5, 7]);
+test("苦手単語は紙と有効な6択本番の誤答だけを重複なく集計し、未回答誤答も含める", () => {
+  const attempts: WeakAttempt[] = [
+    { id: "exam-1", status: "final", submitted_at: "2026-12-10T12:00:00Z", events: [{ kind: "six-choice-exam" }], questions: [{ number: 1 }, { number: 2 }, { number: 3 }], marks: { 1: "wrong", 2: "wrong", 3: "correct" } },
+    { id: "invalid", status: "invalid", submitted_at: "2026-12-10T13:00:00Z", events: [{ kind: "six-choice-exam" }], questions: [{ number: 4 }], marks: { 4: "wrong" } },
+    { id: "training", status: "final", submitted_at: "2026-12-10T14:00:00Z", events: [], questions: [{ number: 5 }], marks: { 5: "wrong" } },
+  ];
+  const paperEvents: PaperWeakEvent[] = [
+    { number: 7, recorded_date: "2026-12-06", test_id: "paper-1" },
+    { number: 7, recorded_date: "2026-12-12", test_id: "paper-2" },
+  ];
+  const numbers = collectWeakNumbers(attempts, paperEvents);
+  assert.deepEqual(numbers, [1, 2, 7]);
+  assert.deepEqual(collectWeakWordHistory(attempts, paperEvents), [
+    { number: 1, error_count: 1, paper_count: 0, six_choice_count: 1, last_error_date: "2026-12-10T12:00:00Z" },
+    { number: 2, error_count: 1, paper_count: 0, six_choice_count: 1, last_error_date: "2026-12-10T12:00:00Z" },
+    { number: 7, error_count: 2, paper_count: 2, six_choice_count: 0, last_error_date: "2026-12-12" },
+  ]);
 });
 
 test("80%以上が合格、△は加点、保留があれば合否確定前", () => {
@@ -55,7 +66,7 @@ test("80%以上が合格、△は加点、保留があれば合否確定前", ()
   delete marks[150];
   assert.equal(tally(questions, marks).pending, 1);
   assert.equal(tally(questions, marks).passed, false);
-  assert.deepEqual([50, 75, 100, 150, 200].map(minutesFor), [9, 13, 17, 25, 34]);
+  assert.deepEqual([50, 75, 100, 150, 200].map(minutesFor), [20, 20, 20, 20, 20]);
 });
 
 test("100問の合格判定は80問以上を必要とし、6択を生成する", () => {

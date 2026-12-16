@@ -43,6 +43,27 @@ alter table public.weak_word_seeds enable row level security;
 revoke all on public.weak_word_seeds from anon, authenticated;
 grant select, insert, delete on public.weak_word_seeds to service_role;
 
+create table if not exists public.paper_weak_events (
+  id bigint generated always as identity primary key,
+  learner uuid not null references public.app_users(id) on delete cascade,
+  source_sheet text not null,
+  source_order integer not null,
+  number integer not null references public.entries(number),
+  recorded_date date,
+  result_label text not null,
+  test_type text,
+  test_id text not null,
+  test_range text,
+  record_source text,
+  note text,
+  imported_at timestamptz not null default clock_timestamp(),
+  unique (learner, source_sheet, source_order)
+);
+create index if not exists paper_weak_events_learner_number on public.paper_weak_events(learner, number);
+alter table public.paper_weak_events enable row level security;
+revoke all on public.paper_weak_events from anon, authenticated;
+grant select, insert, update, delete on public.paper_weak_events to service_role;
+
 create table if not exists public.assignments (
   id uuid primary key default gen_random_uuid(),
   date date not null unique,

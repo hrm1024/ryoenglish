@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { parseRanges, todayJst, type Entry } from "../../../lib/quiz";
 import { createStudyState, type StudySource, type StudyWord } from "../../../lib/study";
-import { collectWeakNumbers } from "../../../lib/weak-words";
+import { collectWeakWordHistory, type PaperWeakEvent, type WeakAttempt } from "../../../lib/weak-words";
 import { failure, identity, json, RequestError, sameOrigin } from "../../../lib/supabase";
 
 const uuid = z.uuid();
@@ -27,23 +27,49 @@ async function allEntries(viewer: Viewer) {
   return entries;
 }
 
-async function histories(viewer: Viewer) {
-  const [attemptResult, sessionResult, seedResult] = await Promise.all([
-    viewer.db.from("attempts").select("status,questions,answers,marks").eq("learner", viewer.id).limit(1000),
-    viewer.db.from("learning_sessions").select("miss_counts,covered_numbers").eq("learner", viewer.id).limit(1000),
-    viewer.db.from("weak_word_seeds").select("number").eq("learner", viewer.id),
-  ]);
-  if (attemptResult.error || sessionResult.error || seedResult.error) throw new RequestError("学習履歴を読み込めませんでした。", 503);
-  return {
-    attempts: attemptResult.data as Array<{ status: string; questions: Entry[]; answers: Record<string, string>; marks: Record<string, string> }>,
-    sessions: sessionResult.data as Array<{ miss_counts: Record<string, number>; covered_numbers: number[] }>,
-    seededNumbers: (seedResult.data ?? []).map((row) => row.number as number),
-  };
+async function weakHistory(viewer: Viewer) {
+  const pageSize = 500;
+  const attempts: WeakAttempt[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await viewer.db.from("attempts")
+      .select("id,status,submitted_at,questions,marks,events")
+      .eq("learner", viewer.id).neq("status", "invalid").not("submitted_at", "is", null)
+      .contains("events", [{ kind: "six-choice-exam" }])
+      .order("started_at", { ascending: true }).range(offset, offset + pageSize - 1);
+    if (error) throw new RequestError("本番テストの誤答履歴を読み込めませんでした。", 503);
+    attempts.push(...(data as WeakAttempt[]));
+    if (data.length < pageSize) break;
+  }
+  const paperEvents: PaperWeakEvent[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await viewer.db.from("paper_weak_events")
+      .select("number,recorded_date,test_id").eq("learner", viewer.id)
+      .order("source_order", { ascending: true }).range(offset, offset + pageSize - 1);
+    if (error) throw new RequestError("紙テストの誤答履歴を読み込めませんでした。", 503);
+    paperEvents.push(...(data as PaperWeakEvent[]));
+    if (data.length < pageSize) break;
+  }
+  return { attempts, paperEvents, weakWords: collectWeakWordHistory(attempts, paperEvents) };
+}
+
+async function learningSessions(viewer: Viewer) {
+  const sessions: Array<{ miss_counts: Record<string, number>; covered_numbers: number[] }> = [];
+  const pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await viewer.db.from("learning_sessions")
+      .select("miss_counts,covered_numbers").eq("learner", viewer.id)
+      .range(offset, offset + pageSize - 1);
+    if (error) throw new RequestError("学習履歴を読み込めませんでした。", 503);
+    sessions.push(...(data as typeof sessions));
+    if (data.length < pageSize) break;
+  }
+  return sessions;
 }
 
 async function resolveScope(viewer: Viewer, source: StudySource, range: string) {
   let requested: number[];
   let sourceLabel: string;
+  let weakStats: ReturnType<typeof collectWeakWordHistory> | undefined;
   if (source === "today") {
     const { data, error } = await viewer.db.from("assignments").select("numbers,date,withdrawn").eq("date", todayJst()).maybeSingle();
     if (error) throw new RequestError("今日の学習範囲を読み込めませんでした。", 503);
@@ -54,8 +80,9 @@ async function resolveScope(viewer: Viewer, source: StudySource, range: string) 
     try { requested = parseRanges(range); } catch (error) { throw new RequestError((error as Error).message); }
     sourceLabel = range.trim();
   } else if (source === "weak") {
-    const history = await histories(viewer);
-    const weakNumbers = collectWeakNumbers(history.attempts, history.sessions, history.seededNumbers);
+    const history = await weakHistory(viewer);
+    const weakNumbers = history.weakWords.map(({ number }) => number);
+    weakStats = history.weakWords;
     if (range.trim()) {
       let filterNumbers: number[];
       try { filterNumbers = parseRanges(range); } catch (error) { throw new RequestError((error as Error).message); }
@@ -67,8 +94,8 @@ async function resolveScope(viewer: Viewer, source: StudySource, range: string) 
       sourceLabel = "苦手単語";
     }
   } else {
-    const [entries, history] = await Promise.all([allEntries(viewer), histories(viewer)]);
-    const covered = new Set(history.sessions.flatMap((session) => session.covered_numbers ?? []));
+    const [entries, sessions] = await Promise.all([allEntries(viewer), learningSessions(viewer)]);
+    const covered = new Set(sessions.flatMap((session) => session.covered_numbers ?? []));
     requested = entries.map((entry) => entry.number).filter((number) => !covered.has(number));
     sourceLabel = "未学習単語";
   }
@@ -82,7 +109,7 @@ async function resolveScope(viewer: Viewer, source: StudySource, range: string) 
       answers: contextual_meaning ? [...new Set([...answers, contextual_meaning])] : answers, example, target,
       example_translation, example_translation_targets, contextual_meaning, explanation, study_explanation, memory_hint,
     } satisfies StudyWord));
-  return { requested, missing, words, sourceLabel };
+  return { requested, missing, words, sourceLabel, ...(source === "weak" ? { weakStats } : {}) };
 }
 
 function makeDistractors(words: StudyWord[], pool: Entry[]) {
