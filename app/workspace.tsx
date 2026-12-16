@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { todayJst, type Assignment, type Mark, type Role } from "../lib/quiz";
 import type { StudyMode } from "../lib/study";
 import { StudyTrainer } from "./study-trainer";
@@ -12,17 +12,23 @@ type Summary = {
   status: "active" | "review" | "final" | "invalid"; score: number; total: number;
   pending: number; correct: number; partial: number; wrong: number; passed: boolean;
   invalid_reason: string | null; started_at: string; examMode?: boolean; phase?: "exam" | "remedial-ready" | "remedial" | "complete"; remedialNumbers?: number[];
+  reviewTotal?: number; reviewMastered?: number; reviewCurrentNumber?: number; reviewRound?: number; reviewWaitingForNext?: boolean;
+  initialReviewNumbers?: number[]; errorCount?: number; concernCount?: number; reviewCount?: number; confidenceThresholdMs?: number;
 };
 type Item = {
   index: number; word: string; kana: string; page?: number | null; example: string; example_translation?: string; target: string;
+  example_translation_targets?: string[]; ipa?: string; part_of_speech?: string;
   options?: string[]; number?: number; expected?: string[]; explanation?: string;
   answer: string; mark?: Mark; remedialAnswer?: string; remedialMark?: Mark;
+  answerTimeMs?: number | null; classification?: "wrong" | "concern" | "normal" | "unknown";
+  history?: { appearances: number; correct: number; wrong: number; last_appearance: string | null; last_wrong: string | null; concern_count: number; latest_answer_time_ms: number | null; latest_mark: "correct" | "wrong" | null } | null;
 };
 type Detail = Summary & {
   now: number; deadline: number | null; paused: boolean; cameraPaused: boolean;
   sample: boolean;
   pauseRemaining: number; pausedUntil: number; position: number; questions: Item[];
   events: { kind: string; at: string }[]; answeredCount: number;
+  confidenceThresholdMs?: number; errorCount?: number; concernCount?: number; reviewCount?: number;
 };
 type Overview = { assignments: Assignment[]; attempts: Summary[]; count?: number };
 type ApiPayload = Record<string, unknown>;
@@ -67,6 +73,42 @@ function saveDrafts(id: string, drafts: Record<number, string>) {
   } catch { /* Keep the draft in memory if the device blocks browser storage. */ }
 }
 
+type PendingTimeSegment = { id: string; position: number; elapsed_ms: number; captured_at: string };
+function pendingTimeKey(id: string) { return `ryo-time-${id}`; }
+type TimingData = { segments: PendingTimeSegment[]; position: number | null; elapsed_ms: number; captured_at: string | null };
+function readTimingData(id: string): TimingData {
+  try {
+    const value = JSON.parse(localStorage.getItem(pendingTimeKey(id)) ?? "null") as TimingData | PendingTimeSegment[] | null;
+    if (Array.isArray(value)) return { segments: value, position: null, elapsed_ms: 0, captured_at: null };
+    return value && Array.isArray(value.segments) ? value : { segments: [], position: null, elapsed_ms: 0, captured_at: null };
+  } catch { return { segments: [], position: null, elapsed_ms: 0, captured_at: null }; }
+}
+function readTimingBuffer(id: string, position: number) {
+  const saved = readTimingData(id);
+  return saved.position === position && Number.isFinite(saved.elapsed_ms) ? Math.max(0, saved.elapsed_ms) : 0;
+}
+function writeTimingBuffer(id: string, position: number, elapsed_ms: number, captured_at: string) {
+  try { localStorage.setItem(pendingTimeKey(id), JSON.stringify({ ...readTimingData(id), position, elapsed_ms, captured_at })); }
+  catch { /* Uploaded segments remain durable on the server. */ }
+}
+function commitTimeChunk(id: string, segment: PendingTimeSegment, remaining_ms: number) {
+  try { localStorage.setItem(pendingTimeKey(id), JSON.stringify({
+    segments: [...readTimingData(id).segments, segment], position: segment.position, elapsed_ms: remaining_ms,
+    captured_at: segment.captured_at,
+  })); } catch { /* The in-memory timer retries while the page remains open. */ }
+}
+function readPendingTime(id: string): PendingTimeSegment[] {
+  return readTimingData(id).segments;
+}
+function removePendingTime(id: string, segmentId: string) {
+  const data = readTimingData(id);
+  const next = data.segments.filter((segment) => segment.id !== segmentId);
+  try {
+    if (next.length || data.elapsed_ms > 0) localStorage.setItem(pendingTimeKey(id), JSON.stringify({ ...data, segments: next }));
+    else localStorage.removeItem(pendingTimeKey(id));
+  } catch { /* A duplicate segment is idempotent on the server. */ }
+}
+
 function deviceId() {
   const current = sessionStorage.getItem("ryo-device");
   if (current) return current;
@@ -92,6 +134,31 @@ function formatJstDateTime(value: string) {
   }).format(new Date(value));
 }
 
+function emphasizeTargets(text: string, targets: string[] = []) {
+  if (!text || !targets.length) return text;
+  const lower = text.toLocaleLowerCase();
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (const target of [...new Set(targets.map((value) => value.trim()).filter(Boolean))]) {
+    const needle = target.toLocaleLowerCase();
+    for (let from = 0; needle && from < text.length;) {
+      const start = lower.indexOf(needle, from);
+      if (start < 0) break;
+      ranges.push({ start, end: start + target.length });
+      from = start + target.length;
+    }
+  }
+  ranges.sort((a, b) => a.start - b.start || b.end - a.end);
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const [index, range] of ranges.entries()) {
+    if (range.start < cursor) continue;
+    parts.push(text.slice(cursor, range.start), <mark key={`${range.start}-${index}`}>{text.slice(range.start, range.end)}</mark>);
+    cursor = range.end;
+  }
+  parts.push(text.slice(cursor));
+  return parts;
+}
+
 function Countdown() {
   const [days, setDays] = useState<number | null>(null);
   useEffect(() => {
@@ -113,6 +180,9 @@ export function Workspace() {
   const [attempt, setAttempt] = useState<Detail | null>(null);
   const [index, setIndex] = useState(0);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [editingAnswer, setEditingAnswer] = useState<number | null>(null);
+  const [pageVisible, setPageVisible] = useState(false);
+  const [networkOnline, setNetworkOnline] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
   const [clock, setClock] = useState(0);
   const [received, setReceived] = useState(0);
@@ -128,6 +198,7 @@ export function Workspace() {
   const video = useRef<HTMLVideoElement | null>(null);
   const draftRef = useRef<Record<number, string>>({});
   const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const activeTimingFlush = useRef<() => Promise<void>>(async () => {});
   const sessionRole = useRef<Role | null | undefined>(undefined);
   const sessionVersion = useRef(0);
   const sessionCheck = useRef(0);
@@ -137,6 +208,23 @@ export function Workspace() {
 
   const load = useCallback(async () => {
     const version = sessionVersion.current;
+    const activeAttemptId = sessionStorage.getItem("ryo-active");
+    if (activeAttemptId && navigator.onLine) {
+      const stored = readTimingData(activeAttemptId);
+      if (stored.position !== null && stored.elapsed_ms > 0) {
+        commitTimeChunk(activeAttemptId, {
+          id: crypto.randomUUID(), position: stored.position, elapsed_ms: Math.floor(stored.elapsed_ms),
+          captured_at: stored.captured_at ?? new Date().toISOString(),
+        }, stored.elapsed_ms % 1);
+      }
+      for (const segment of readPendingTime(activeAttemptId)) {
+        try {
+          await request("/api/quiz", { action: "time", id: activeAttemptId, device: deviceId(),
+            position: segment.position, elapsed_ms: segment.elapsed_ms, segment_id: segment.id, captured_at: segment.captured_at });
+          removePendingTime(activeAttemptId, segment.id);
+        } catch { break; }
+      }
+    }
     const data = await request<Overview>("/api/quiz");
     if (version === sessionVersion.current) setOverview(data);
   }, []);
@@ -208,6 +296,15 @@ export function Workspace() {
     return next;
   }, []);
 
+  const flushPendingTime = useCallback(async (id: string) => {
+    for (const segment of readPendingTime(id)) {
+      const saved = await mutate({ action: "time", id, position: segment.position,
+        elapsed_ms: segment.elapsed_ms, segment_id: segment.id, captured_at: segment.captured_at });
+      show(saved);
+      removePendingTime(id, segment.id);
+    }
+  }, [mutate, show]);
+
   useEffect(() => {
     let live = true;
     const sync = () => {
@@ -229,6 +326,20 @@ export function Workspace() {
       stopCamera();
     };
   }, [applyRole, stopCamera, synchronizeSession]);
+
+  useEffect(() => {
+    const visibility = () => setPageVisible(!document.hidden);
+    const online = () => setNetworkOnline(navigator.onLine);
+    visibility(); online();
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("online", online);
+    window.addEventListener("offline", online);
+    return () => {
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("online", online);
+      window.removeEventListener("offline", online);
+    };
+  }, []);
 
   useEffect(() => {
     if (cameraOn && video.current) video.current.srcObject = stream.current;
@@ -359,6 +470,7 @@ export function Workspace() {
     await perform(async () => {
       const data = await refresh(id);
       const unsent = readDrafts(id);
+      setEditingAnswer(null);
       draftRef.current = unsent;
       setDrafts(unsent);
       if (data.phase === "remedial" || data.phase === "remedial-ready") setIndex(0);
@@ -387,6 +499,7 @@ export function Workspace() {
       catch (issue) { if (!practice) stopCamera(); throw issue; }
       setConfirm(null);
       setCompleteSet(false);
+      setEditingAnswer(null);
       if (!practice) sessionStorage.setItem("ryo-active", data.id);
       setIndex(practice ? Math.max(data.questions.findIndex((item) => !item.mark), 0) : data.phase === "remedial" ? 0 : data.position);
       show(data);
@@ -401,10 +514,20 @@ export function Workspace() {
     saveDrafts(id, next);
   }
 
+  async function chooseExamAnswer(value: string) {
+    if (!attempt) return;
+    await activeTimingFlush.current();
+    changeAnswer(attempt.id, index, value);
+    setEditingAnswer(null);
+  }
+
   async function navigate(next: number) {
     if (!attempt || !attempt.questions[next]) return;
+    await activeTimingFlush.current();
+    setEditingAnswer(null);
     if (!navigator.onLine) { setIndex(next); return; }
     await perform(async () => {
+      await flushPendingTime(attempt.id);
       await save(attempt.id, index);
       show(await mutate({ action: "position", id: attempt.id, position: next }));
       setIndex(next);
@@ -414,6 +537,8 @@ export function Workspace() {
   async function submit() {
     if (!attempt) return;
     await perform(async () => {
+      await activeTimingFlush.current();
+      await flushPendingTime(attempt.id);
       for (const position of Object.keys(draftRef.current)) await save(attempt.id, Number(position));
       const result = await mutate({ action: "submit", id: attempt.id });
       show(result);
@@ -462,7 +587,7 @@ export function Workspace() {
   }
 
   const item = attempt?.phase === "remedial" || attempt?.phase === "remedial-ready"
-    ? attempt.questions.find((question) => question.number === attempt.remedialNumbers?.[0])
+    ? attempt.questions.find((question) => question.number === (attempt.reviewCurrentNumber ?? attempt.remedialNumbers?.[0]))
     : attempt?.questions[index];
   const attemptRange = attempt ? overview?.assignments.find((assignment) => assignment.id === attempt.assignment)?.numbers : undefined;
   const currentPosition = item?.index ?? index;
@@ -520,6 +645,67 @@ export function Workspace() {
     ? Math.max(0, Math.ceil((attempt.deadline - attempt.now - Math.max(0, elapsed - attempt.pauseRemaining * Number(attempt.paused))) / 1000))
     : 0;
   const timeText = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  const activeQuestion = attempt?.questions[index];
+  const activeAnswer = (drafts[index] ?? activeQuestion?.answer ?? "").trim();
+  const timingEnabled = !!activeQuestion && running && attempt?.phase === "exam" && cameraOn && !attempt.paused
+    && seconds > 0 && pageVisible && (!activeAnswer || editingAnswer === index);
+
+  useEffect(() => {
+    if (!activeId || !timingEnabled) {
+      activeTimingFlush.current = async () => {};
+      return;
+    }
+    const id = activeId;
+    const position = index;
+    let lastTick = 0;
+    let accumulated = readTimingBuffer(id, position);
+    let capturedAt = readTimingData(id).captured_at ?? new Date().toISOString();
+    let flushing = false;
+    const startClock = () => { lastTick = performance.now(); };
+    const saveAccumulated = async (flushAll: boolean) => {
+      if (flushing || accumulated < (flushAll ? 1 : 1000)) return;
+      const duration = Math.min(12000, Math.floor(accumulated));
+      accumulated -= duration;
+      commitTimeChunk(id, { id: crypto.randomUUID(), position, elapsed_ms: duration, captured_at: capturedAt }, accumulated);
+      if (!navigator.onLine) return;
+      flushing = true;
+      try { await flushPendingTime(id); }
+      catch { /* Keep the idempotent segment in local storage until reconnection. */ }
+      finally { flushing = false; }
+    };
+    const flushNow = async () => {
+      const now = performance.now();
+      if (!document.hidden) accumulated += Math.min(1000, Math.max(0, now - lastTick));
+      lastTick = now;
+      capturedAt = new Date().toISOString();
+      await saveAccumulated(true);
+      writeTimingBuffer(id, position, accumulated, capturedAt);
+      if (navigator.onLine) await flushPendingTime(id).catch(() => {});
+    };
+    activeTimingFlush.current = flushNow;
+    const timer = setInterval(() => {
+      const now = performance.now();
+      if (lastTick === 0) { lastTick = now; return; }
+      if (!document.hidden) accumulated += Math.min(1000, Math.max(0, now - lastTick));
+      lastTick = now;
+      capturedAt = new Date().toISOString();
+      writeTimingBuffer(id, position, accumulated, capturedAt);
+      void saveAccumulated(false);
+    }, 200);
+    const startTimer = window.setTimeout(startClock, 0);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(startTimer);
+      void flushNow();
+      activeTimingFlush.current = async () => {};
+    };
+  }, [activeId, flushPendingTime, index, timingEnabled]);
+
+  useEffect(() => {
+    if (!activeId || !networkOnline || !readPendingTime(activeId).length) return;
+    const timer = window.setTimeout(() => { void flushPendingTime(activeId).catch(() => {}); }, 0);
+    return () => clearTimeout(timer);
+  }, [activeId, flushPendingTime, networkOnline]);
   const attemptLabels = (test: Summary) => {
     if (test.practice) return "単語トレーニング（４択問題のみ）";
     if (!test.examMode) return `本番記述式テスト 第${test.attempt_number}回`;
@@ -631,7 +817,8 @@ export function Workspace() {
           <button className="secondary" onClick={() => void perform(async () => show(await mutate({ action: "pause", id: attempt.id, paused: false })))}>手動停止を解除</button>
         </div>}
       </>}
-      {active && role === "learner" && <progress max={attempt.total} value={attempt.answeredCount} />}
+      {active && role === "learner" && <progress max={attempt.phase === "remedial" ? attempt.reviewTotal || 1 : attempt.total}
+        value={attempt.phase === "remedial" ? attempt.reviewMastered ?? 0 : attempt.answeredCount} />}
       {running && <div className="monitor"><video ref={video} autoPlay playsInline muted hidden={!cameraOn} />
         <span>{cameraOn ? "カメラ動作中" : "カメラを再開してください"}{Object.keys(drafts).length > 0 && ` · 未送信 ${Object.keys(drafts).length}件`}</span>
         {!cameraOn && <button disabled={busy} onClick={() => void perform(() => openCamera(attempt.id))}>カメラを再開</button>}
@@ -640,28 +827,36 @@ export function Workspace() {
 
       {active && role === "learner" && attempt.phase === "remedial-ready" && <section className="exam-remedial-intro">
         <div className="notice" role="status"><h3>🎉 合格！すごいね！</h3>
-          <p>100問中 {attempt.score}問正解！よく頑張りました👏</p>
-          <p>間違えた {attempt.remedialNumbers?.length ?? 0}問を確認して、正解できるまで復習しよう。</p></div>
-        <h3>間違えた問題の確認</h3>
-        <div className="exam-mistakes">{attempt.questions.filter((question) => question.mark === "wrong").map((question) => <article className="study-word" key={question.number}>
-          <p className="muted">単語帳 #{question.number}{question.page ? ` · p.${question.page}` : ""}</p>
-          <h3>{question.word}</h3><p className="kana">{question.kana}</p>
-          <button type="button" className="secondary study-audio" onClick={() => {
-            if (!("speechSynthesis" in window)) return;
-            window.speechSynthesis.cancel(); const speech = new SpeechSynthesisUtterance(question.word); speech.lang = "en-US"; window.speechSynthesis.speak(speech);
-          }}>🔊 発音を聞く</button>
-          <p><strong>意味：</strong>{question.expected?.join("、") || "意味の登録なし"}</p>
-          {question.example && <p className="example">{question.target && question.example.includes(question.target) ? <>{question.example.slice(0, question.example.indexOf(question.target))}<strong>{question.target}</strong>{question.example.slice(question.example.indexOf(question.target) + question.target.length)}</> : question.example}</p>}
-          {question.example_translation && <p><strong>例文の日本語訳：</strong>{question.example_translation}</p>}
-        </article>)}</div>
+          <p>{attempt.score}/{attempt.total}点 · よく頑張りました👏</p>
+          <p>誤答 {attempt.errorCount ?? attempt.wrong}語 · 不安 {attempt.concernCount ?? 0}語 · 復習対象 {attempt.reviewCount ?? attempt.remedialNumbers?.length ?? 0}語</p>
+          <p>間違えた単語も、正解できるまで一緒に復習しよう。</p></div>
+        <h3>誤答・不安単語一覧</h3>
+        <div className="exam-mistakes">{attempt.questions.filter((question) => question.classification === "wrong" || question.classification === "concern")
+          .sort((a, b) => Number(b.classification === "wrong") - Number(a.classification === "wrong"))
+          .map((question) => <article className={`study-word exam-review-card ${question.classification === "wrong" ? "exam-error" : "exam-concern"}`} key={question.number}>
+            <p className="exam-review-label">{question.classification === "wrong" ? "誤答単語" : "不安単語"} · 単語帳 #{question.number}{question.page ? ` · p.${question.page}` : ""}</p>
+            <h3>{question.word}</h3><p className="kana">{question.kana}{question.ipa ? ` · ${question.ipa}` : ""}</p>
+            <button type="button" className="secondary study-audio" onClick={() => {
+              if (!("speechSynthesis" in window)) return;
+              window.speechSynthesis.cancel(); const speech = new SpeechSynthesisUtterance(question.word); speech.lang = "en-US"; window.speechSynthesis.speak(speech);
+            }}>🔊 発音を聞く</button>
+            <p><strong>意味：</strong>{question.expected?.join("、") || "意味の登録なし"}</p>
+            {question.example && <p className="example">{question.target && question.example.includes(question.target) ? <>{question.example.slice(0, question.example.indexOf(question.target))}<strong>{question.target}</strong>{question.example.slice(question.example.indexOf(question.target) + question.target.length)}</> : question.example}</p>}
+            {question.example_translation && <p><strong>例文の日本語訳：</strong>{emphasizeTargets(question.example_translation, question.example_translation_targets)}</p>}
+            <p><strong>あなたの回答：</strong>{question.answer || "未回答"}</p>
+            <p><strong>回答時間：</strong>{question.answerTimeMs === null || question.answerTimeMs === undefined ? "不明" : `${(question.answerTimeMs / 1000).toFixed(3)}秒`}</p>
+            {question.history && <p className="muted">本番出題 {question.history.appearances}回 · 正解 {question.history.correct}回 · 誤答 {question.history.wrong}回 · 不安判定 {question.history.concern_count}回
+              {question.history.last_appearance ? ` · 最終出題 ${formatJstDateTime(question.history.last_appearance)}` : ""}</p>}
+          </article>)}</div>
         <button disabled={busy} onClick={() => void perform(async () => {
           const next = await mutate({ action: "remedial-begin", id: attempt.id });
           setIndex(0); show(next);
-        })}>間違えた問題を解く</button>
+        })}>誤答・不安単語の復習を始める</button>
       </section>}
       {active && role === "learner" && attempt.phase === "remedial" && <div className="notice" role="status">
-        <strong>💪 あと少し！間違えた問題をマスターしよう</strong>
-        <p>復習 {attempt.remedialNumbers?.length ?? 0}問 · 初回得点 {attempt.score}/{attempt.total}点</p>
+        <strong>💪 あと少し！復習単語をマスターしよう</strong>
+        <p>復習対象 {attempt.reviewTotal ?? 0}語 · 正解済み {attempt.reviewMastered ?? 0}語 · 残り {attempt.remedialNumbers?.length ?? 0}語</p>
+        <progress max={attempt.reviewTotal || 1} value={attempt.reviewMastered ?? 0} />
       </div>}
       {active && role === "learner" && item && (attempt.practice || attempt.phase === "remedial" || (cameraOn && !attempt.paused && seconds > 0)) && (
         completeSet ? <div className="question"><h3>セット {Math.floor(index / 30) + 1} 終了</h3>
@@ -672,7 +867,7 @@ export function Workspace() {
         </div> :
         <div className="question" onCopy={running ? (event) => event.preventDefault() : undefined}>
           {attempt.examMode && attempt.phase === "exam" && <p>第{index + 1}/{attempt.total}問</p>}
-          <h3>{item.word}</h3><p className="kana">{item.kana}</p>
+          <h3>{item.word}</h3><p className="kana">{item.kana}{item.ipa ? " · " + item.ipa : ""}</p>
           {attempt.examMode && <button type="button" className="secondary study-audio" onClick={() => {
             if (!("speechSynthesis" in window)) return;
             window.speechSynthesis.cancel(); const speech = new SpeechSynthesisUtterance(item.word); speech.lang = "en-US"; window.speechSynthesis.speak(speech);
@@ -692,15 +887,28 @@ export function Workspace() {
             <p>意味を1つ選んでください。</p>
             <div className="options">{item.options?.map((option) => {
               const selected = attempt.phase === "remedial" ? item.remedialAnswer === option : (drafts[currentPosition] ?? item.answer) === option;
+              const answered = !!(drafts[currentPosition] ?? item.answer).trim();
               return <button key={option} className={attempt.phase === "remedial" && item.remedialMark ? item.remedialMark === "correct" && selected ? "good" : item.remedialMark === "wrong" && selected ? "bad" : "secondary" : selected ? "answered" : "secondary"}
-                disabled={busy || (attempt.phase === "remedial" && item.remedialMark === "correct")}
+                disabled={busy || (attempt.phase === "remedial" && !!item.remedialMark) || (attempt.phase === "exam" && answered && editingAnswer !== currentPosition)}
                 onClick={() => attempt.phase === "remedial"
                   ? void perform(async () => { const next = await mutate({ action: "answer", id: attempt.id, position: currentPosition, value: option }); show(next); if (next.status === "final") await load(); })
-                  : changeAnswer(attempt.id, currentPosition, option)}>{option}</button>;
+                  : void perform(() => chooseExamAnswer(option))}>{option}</button>;
             })}</div>
-            {attempt.phase === "remedial" && item.remedialMark === "wrong" && <p className="wrong" role="status">もう一度、正しい意味を選んでください。</p>}
-            {attempt.phase === "remedial" && item.remedialMark === "correct" && <p className="correct" role="status">正解です。</p>}
+            {attempt.phase === "remedial" && item.remedialMark === "wrong" && <div className="study-feedback bad" role="status">
+              <strong>不正解。次はきっと大丈夫。</strong>
+              <p>正しい意味：{item.expected?.join('、')}</p>
+              {item.example_translation && <p>例文の日本語訳：{emphasizeTargets(item.example_translation, item.example_translation_targets)}</p>}
+              <button disabled={busy} onClick={() => void perform(async () => show(await mutate({ action: "remedial-next", id: attempt.id })))}>次へ</button>
+            </div>}
+            {attempt.phase === "remedial" && item.remedialMark === "correct" && <div className="study-feedback good" role="status">
+              <strong>正解！この単語はマスター 🎉</strong>
+              <button disabled={busy} onClick={() => void perform(async () => {
+                const next = await mutate({ action: "remedial-next", id: attempt.id }); show(next);
+                if (next.status === "final") await load();
+              })}>{attempt.remedialNumbers?.length === 1 ? "復習を完了する" : "次へ"}</button>
+            </div>}
             {attempt.phase === "exam" && <>
+              {(drafts[currentPosition] ?? item.answer).trim() && editingAnswer !== currentPosition && <button className="secondary" onClick={() => setEditingAnswer(currentPosition)}>回答を変更する</button>}
               <div className="row buttons"><button className="secondary" disabled={busy || index === 0} onClick={() => void navigate(index - 1)}>前へ</button>
                 <button className="secondary" disabled={busy || index + 1 >= attempt.total} onClick={() => void navigate(index + 1)}>次へ</button></div>
               <details><summary>問題番号から移動</summary><div className="numbers">{attempt.questions.map((question, position) =>
@@ -739,6 +947,7 @@ export function Workspace() {
           <p>テスト範囲：{attemptRange?.length ? describe(attemptRange) : "範囲情報を取得できません"}</p>
           <p>合格基準：80点以上</p>
         </div>}
+        {attempt.examMode && role === "learner" && <p className="exam-result-counts">誤答 {attempt.errorCount ?? 0}語 · 不安単語 {attempt.concernCount ?? 0}語 · 復習対象 {attempt.reviewCount ?? 0}語</p>}
         {attempt.status === "review" && !attempt.examMode ? <div className="pending-result" role="status">
           <strong>採点結果はまだ確定していません</strong>
           <p>管理者の採点待ち：{attempt.pending}問。採点が完了するまでお待ちください。</p>
@@ -754,8 +963,12 @@ export function Workspace() {
           setAttempt(null); setConfirm(assignment ?? null);
         }}>もう一度受験する</button>}
         <form onSubmit={grade}>
-          <div className="results">{attempt.questions.map((question) => <div className="result" key={question.index}>
+          <div className="results">{(attempt.examMode && role === "learner"
+            ? attempt.questions.filter((question) => question.classification === "wrong" || question.classification === "concern")
+              .sort((a, b) => Number(b.classification === "wrong") - Number(a.classification === "wrong"))
+            : attempt.questions).map((question) => <div className={`result ${question.classification === "wrong" ? "exam-error" : question.classification === "concern" ? "exam-concern" : ""}`} key={question.index}>
             <div><strong>#{question.number}　{question.word}</strong> <span className="muted">{question.kana}</span>{question.page && <span className="muted"> · p.{question.page}</span>}
+              {attempt.examMode && role === "learner" && <p className="exam-review-label">{question.classification === "wrong" ? "誤答" : "不安単語"} · {question.answerTimeMs == null ? "回答時間不明" : `${(question.answerTimeMs / 1000).toFixed(3)}秒`}</p>}
               <p>回答 {question.answer || "未回答"}</p>
               {(question.mark || role === "admin" || (attempt.status === "review" && !attempt.examMode)) && <p>正答 {question.expected?.join("、") || "登録なし"}</p>}
               {question.explanation && (question.mark || role === "admin") && <p className="muted">{question.explanation}</p>}

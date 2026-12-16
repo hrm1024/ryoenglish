@@ -1,9 +1,10 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import {
-  exactMark, makeQuestions, parseRanges, report, secondsFor, todayJst,
+  CONFIDENCE_THRESHOLD_MS, exactMark, makeQuestions, parseRanges, report, secondsFor, todayJst,
   type Assignment, type Attempt, type Entry, type Mark,
 } from "../../../lib/quiz";
+import { collectExamStats, selectExamEntries, type HistoryAttempt, type PaperWeakEvent } from "../../../lib/exam-history";
 import { failure, identity, json, RequestError, sameOrigin } from "../../../lib/supabase";
 
 type Viewer = Awaited<ReturnType<typeof identity>>;
@@ -23,9 +24,11 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("assignment"), date: z.iso.date(), range: z.string().max(2000), withdrawn: z.boolean().default(false) }),
   z.object({ action: z.literal("start"), assignment: uuid, practice: z.boolean(), device: uuid, camera: z.boolean().default(false) }),
   z.object({ action: z.literal("answer"), id: uuid, device: uuid, position: z.number().int().min(0), value: z.string().max(240) }),
+  z.object({ action: z.literal("time"), id: uuid, device: uuid, position: z.number().int().min(0), elapsed_ms: z.number().int().min(1).max(12000), segment_id: uuid, captured_at: z.iso.datetime() }),
   z.object({ action: z.literal("position"), id: uuid, device: uuid, position: z.number().int().min(0) }),
   z.object({ action: z.literal("submit"), id: uuid, device: uuid }),
   z.object({ action: z.literal("remedial-begin"), id: uuid, device: uuid }),
+  z.object({ action: z.literal("remedial-next"), id: uuid, device: uuid }),
   z.object({ action: z.literal("abandon"), id: uuid, device: uuid }),
   z.object({ action: z.literal("event"), id: uuid, device: uuid, kind: z.enum(["tab-hidden", "fullscreen-exit", "camera-stop", "camera-resume", "offline", "online"]) }),
   z.object({ action: z.literal("pause"), id: uuid, paused: z.boolean() }),
@@ -56,23 +59,27 @@ function detail(attempt: Attempt, admin: boolean) {
   const active = attempt.status === "active";
   const liveExam = active && !attempt.practice;
   const summary = report(attempt);
-  const examMode = summary.examMode;
   const remedial = summary.phase === "remedial";
   const remedialReady = summary.phase === "remedial-ready";
-  const remedialNumbers = summary.remedialNumbers as number[];
   const lastRemedial = attempt.events.filter((event) => event.kind === "remedial-answer");
+  const remedialState = attempt.remedial_state ?? null;
+  const currentReviewNumber = remedialState?.roundNumbers[remedialState.cursor];
   const now = Date.now();
   const pause = attempt.paused_at ? Math.min(attempt.pause_remaining, Math.max(0, now - Date.parse(attempt.paused_at))) : 0;
   const cameraPaused = (attempt.pause_reason ?? "").split(",").includes("camera");
   const questions = attempt.questions.map((question, index) => {
     const marked = question.number in attempt.marks;
     const last = lastRemedial.filter((event) => event.number === question.number).at(-1);
-    const revealed = !active || (attempt.practice && marked) || remedialReady || (remedial && !!last);
+    const remedialLast = remedialState && question.number === currentReviewNumber && remedialState.waitingForNext ? last : undefined;
+    const remedialFeedbackShown = remedialState ? !!remedialLast : remedial && !!last;
+    const revealed = !active || (attempt.practice && marked) || remedialReady || remedialFeedbackShown;
     return {
-      index, page: question.page, word: question.word, kana: question.kana,
+      index, page: question.page, word: question.word, kana: question.kana, ipa: question.ipa, part_of_speech: question.part_of_speech,
       example: !attempt.practice ? question.example : "", example_translation: !attempt.practice ? question.example_translation : "", target: question.target,
+      example_translation_targets: question.example_translation_targets,
       options: question.options, answer: admin && liveExam ? "" : attempt.answers[question.number] ?? "",
-      remedialAnswer: last?.value ?? "", remedialMark: last ? last.correct ? "correct" : "wrong" : undefined,
+      remedialAnswer: remedialLast?.value ?? "", remedialMark: remedialLast ? remedialLast.correct ? "correct" : "wrong" : undefined,
+      ...(attempt.status !== "active" || attempt.submitted_at ? { answerTimeMs: attempt.answer_times_ms?.[String(question.number)] ?? null } : {}),
       ...(!active || revealed || remedial ? { number: question.number } : {}),
       ...(revealed ? {
         expected: question.answers, explanation: question.explanation,
@@ -88,7 +95,60 @@ function detail(attempt: Attempt, admin: boolean) {
     pauseRemaining: attempt.pause_remaining - pause, position: attempt.position,
     questions: admin && liveExam ? [] : questions, events: !active || admin ? attempt.events : [],
     answeredCount: Object.values(attempt.answers).filter((answer) => answer.trim()).length,
+    reviewTotal: remedialState?.initialNumbers.length,
+    reviewMastered: remedialState?.masteredNumbers.length,
+    reviewCurrentNumber: currentReviewNumber,
+    reviewRound: remedialState?.round,
+    reviewWaitingForNext: remedialState?.waitingForNext ?? false,
   };
+}
+
+async function allExamHistory(viewer: Viewer, learnerId = viewer.id) {
+  const pageSize = 500;
+  const attempts: HistoryAttempt[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await viewer.db.from("attempts")
+      .select("id,assignment,status,practice,started_at,submitted_at,questions,marks,events,answer_times_ms")
+      .eq("learner", learnerId).eq("practice", false).neq("status", "invalid")
+      .contains("events", [{ kind: "six-choice-exam" }])
+      .order("started_at", { ascending: true }).range(offset, offset + pageSize - 1);
+    check(error);
+    attempts.push(...((data ?? []) as HistoryAttempt[]));
+    if ((data?.length ?? 0) < pageSize) break;
+  }
+  return attempts;
+}
+
+async function paperWeakEvents(viewer: Viewer) {
+  const pageSize = 500;
+  const result: PaperWeakEvent[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await viewer.db.from("paper_weak_events")
+      .select("number,test_id,recorded_date").eq("learner", viewer.id)
+      .order("source_order", { ascending: true }).range(offset, offset + pageSize - 1);
+    check(error);
+    result.push(...((data ?? []) as PaperWeakEvent[]));
+    if ((data?.length ?? 0) < pageSize) break;
+  }
+  return result;
+}
+
+async function resultDetail(viewer: Viewer, attempt: Attempt, admin: boolean) {
+  const result = detail(attempt, admin);
+  if (!report(attempt).examMode || !attempt.submitted_at) return result;
+  const history = await allExamHistory(viewer, attempt.learner);
+  const stats = collectExamStats(history);
+  const threshold = attempt.events.find((event) => event.kind === "six-choice-exam")?.threshold_ms ?? CONFIDENCE_THRESHOLD_MS;
+  const questions = (result.questions as Array<Record<string, unknown> & { number?: number; mark?: Mark }>).map((question) => {
+    const number = Number(question.number);
+    const time = attempt.answer_times_ms?.[String(number)] ?? null;
+    const classification = question.mark === "wrong" ? "wrong" : question.mark === "correct" && time !== null
+      ? time >= threshold ? "concern" : "normal" : "unknown";
+    return { ...question, answerTimeMs: time, classification, history: stats.get(number) ?? null };
+  });
+  const concernCount = questions.filter((question) => question.classification === "concern").length;
+  const errorCount = questions.filter((question) => question.classification === "wrong").length;
+  return { ...result, questions, confidenceThresholdMs: threshold, errorCount, concernCount, reviewCount: errorCount + concernCount };
 }
 
 async function update(viewer: Viewer, attempt: Attempt, patch: object, beforeDeadline = false) {
@@ -126,8 +186,11 @@ async function finalizeExpired(viewer: Viewer) {
     }, { score: 0, pending: 0 });
     const passed = tally.score >= Math.ceil(row.questions.length * 0.8);
     const wrongCount = row.questions.length - tally.score;
+    const confidenceThreshold = row.events.find((event) => event.kind === "six-choice-exam")?.threshold_ms ?? CONFIDENCE_THRESHOLD_MS;
+    const hasConcern = examMode && row.questions.some((question) => row.answers[String(question.number)] === question.answers[0]
+      && (row.answer_times_ms?.[String(question.number)] ?? 0) >= confidenceThreshold);
     const at = new Date(now).toISOString();
-    const remedial = examMode && passed && wrongCount > 0;
+    const remedial = examMode && passed && (wrongCount > 0 || hasConcern);
     await update(viewer, row, {
       marks,
       status: remedial ? "active" : examMode ? "final" : markStatus(row, marks),
@@ -173,8 +236,14 @@ async function start(viewer: Viewer, input: Extract<Action, { action: "start" }>
   const missing = assignment.numbers.filter((number) => !byNumber.has(number));
   if (missing.length) throw new RequestError(`未登録の番号があります（${missing.slice(0, 12).join("、")}）。`, 409);
   const scope = assignment.numbers.map((number) => byNumber.get(number)!);
-  const selected = input.practice ? scope : scope.length >= 100
-    ? [...scope].sort(() => Math.random() - 0.5).slice(0, 100) : scope;
+  let selected: Entry[];
+  if (input.practice) selected = scope;
+  else {
+    const history = await allExamHistory(viewer);
+    const paper = await paperWeakEvents(viewer);
+    try { selected = selectExamEntries(scope, history, paper, assignment.id) as Entry[]; }
+    catch (error) { throw new RequestError((error as Error).message, 409); }
+  }
   if (!input.practice && selected.length !== 100) throw new RequestError("本番テストには、登録済みの試験範囲が100語以上必要です。", 409);
   if (new Set(selected.map((entry) => entry.source)).size > 1) {
     throw new RequestError("自作サンプルと実教材は別の予定で出題してください。", 409);
@@ -191,7 +260,7 @@ async function start(viewer: Viewer, input: Extract<Action, { action: "start" }>
     device: input.practice ? null : input.device,
     events: input.practice ? [] : [
       { kind: "camera-ready", at: new Date().toISOString() },
-      { kind: "six-choice-exam", at: new Date().toISOString(), range: [...assignment.numbers] },
+      { kind: "six-choice-exam", at: new Date().toISOString(), range: [...assignment.numbers], threshold_ms: CONFIDENCE_THRESHOLD_MS },
     ],
   }).select().single();
   if (createError?.code === "23505") throw new RequestError("すでに開始された受験があります。ホームを更新してください。", 409);
@@ -220,6 +289,15 @@ function logEvent(attempt: Attempt, kind: string) {
   return [...attempt.events, { kind, at: new Date().toISOString() }];
 }
 
+function shuffleNumbers(numbers: number[]) {
+  const result = [...numbers];
+  for (let index = result.length - 1; index > 0; index--) {
+    const other = Math.floor(Math.random() * (index + 1));
+    [result[index], result[other]] = [result[other], result[index]];
+  }
+  return result;
+}
+
 export async function GET(request: NextRequest) {
   try {
     const viewer = await identity();
@@ -235,7 +313,9 @@ export async function GET(request: NextRequest) {
           throw new RequestError("開始したPCのタブで受験を続けてください。", 409);
         }
       }
-      return json(detail(attempt, viewer.role === "admin"));
+      return json(attempt.status !== "active" || attempt.submitted_at
+        ? await resultDetail(viewer, attempt, viewer.role === "admin")
+        : detail(attempt, viewer.role === "admin"));
     }
     const assignmentQuery = viewer.db.from("assignments").select("*").order("date", { ascending: false }).limit(100);
     const attemptQuery = viewer.db.from("attempts").select("*").order("started_at", { ascending: false }).limit(60);
@@ -260,6 +340,23 @@ export async function POST(request: NextRequest) {
     const parsed = actionSchema.safeParse(decoded);
     if (!parsed.success) throw new RequestError("入力の形式や文字数を確認してください。");
     const input = parsed.data;
+    if (input.action === "time") {
+      const attempt = await getAttempt(viewer, input.id);
+      if (attempt.device !== input.device) throw new RequestError("Attempt device mismatch", 409);
+      const question = attempt.questions[input.position];
+      if (!question || attempt.practice || attempt.status !== "active" || attempt.submitted_at
+        || !attempt.events.some((event) => event.kind === "six-choice-exam")) {
+        throw new RequestError("This attempt cannot record answer time", 409);
+      }
+      const { data, error } = await viewer.db.rpc("record_attempt_time_segment", {
+        p_id: attempt.id, p_learner: viewer.id, p_device: input.device, p_revision: attempt.revision,
+        p_segment_id: input.segment_id, p_number: question.number, p_elapsed_ms: input.elapsed_ms,
+        p_captured_at: input.captured_at,
+      }).maybeSingle();
+      check(error);
+      if (!data) throw new RequestError("Answer time could not be saved", 409);
+      return json(detail(data as Attempt, false));
+    }
     const adminAction = ["import", "assignment", "grade", "pause", "invalidate"].includes(input.action);
     if (adminAction !== (viewer.role === "admin")) throw new RequestError("この操作の権限がありません。", 403);
     if (input.action === "import") {
@@ -335,8 +432,42 @@ export async function POST(request: NextRequest) {
     if (input.action === "remedial-begin") {
       const summary = report(attempt);
       if (!summary.examMode || summary.phase !== "remedial-ready") throw new RequestError("開始できる誤答復習がありません。", 409);
+      const initialNumbers = summary.initialReviewNumbers as number[];
       return json(detail(await update(viewer, attempt, {
         events: logEvent(attempt, "remedial-begin"), position: 0,
+        remedial_state: {
+          initialNumbers, masteredNumbers: [], roundNumbers: shuffleNumbers(initialNumbers),
+          round: 1, cursor: 0, waitingForNext: false,
+        },
+      }), false));
+    }
+    if (input.action === "remedial-next") {
+      const state = attempt.remedial_state;
+      if (!state?.waitingForNext || report(attempt).phase !== "remedial") {
+        throw new RequestError("次の復習問題へ進めません。", 409);
+      }
+      const masteredNumbers = [...new Set(state.masteredNumbers)];
+      const nextCursor = state.cursor + 1;
+      if (nextCursor < state.roundNumbers.length) {
+        return json(detail(await update(viewer, attempt, {
+          remedial_state: { ...state, masteredNumbers, cursor: nextCursor, waitingForNext: false },
+          events: logEvent(attempt, "remedial-next"),
+        }), false));
+      }
+      const remaining = state.initialNumbers.filter((number) => !masteredNumbers.includes(number));
+      if (!remaining.length) {
+        const finished = await update(viewer, attempt, {
+          remedial_state: { ...state, masteredNumbers, cursor: nextCursor, waitingForNext: false },
+          status: "final", events: logEvent(attempt, "remedial-complete"),
+        });
+        return json(await resultDetail(viewer, finished, false));
+      }
+      return json(detail(await update(viewer, attempt, {
+        remedial_state: {
+          ...state, masteredNumbers, roundNumbers: shuffleNumbers(remaining),
+          round: state.round + 1, cursor: 0, waitingForNext: false,
+        },
+        events: logEvent(attempt, "remedial-next-round"),
       }), false));
     }
     if (input.action === "submit") {
@@ -349,13 +480,17 @@ export async function POST(request: NextRequest) {
         ])) as Record<string, Mark>;
         const score = Object.values(marks).filter((mark) => mark === "correct").length;
         const passed = score >= Math.ceil(attempt.questions.length * 0.8);
-        const wrongCount = attempt.questions.length - score;
+        const threshold = attempt.events.find((event) => event.kind === "six-choice-exam")?.threshold_ms ?? CONFIDENCE_THRESHOLD_MS;
+        const reviewNumbers = attempt.questions.filter((question) => marks[String(question.number)] === "wrong"
+          || (marks[String(question.number)] === "correct"
+            && (attempt.answer_times_ms?.[String(question.number)] ?? 0) >= threshold)).map(({ number }) => number);
         const at = new Date().toISOString();
-        return json(detail(await update(viewer, attempt, {
+        const finalized = await update(viewer, attempt, {
           marks, submitted_at: at, deadline: null,
-          status: passed && wrongCount > 0 ? "active" : "final",
-          events: [...attempt.events, ...(passed && wrongCount > 0 ? [{ kind: "remedial-start", at }] : [])],
-        }), false));
+          status: passed && reviewNumbers.length > 0 ? "active" : "final",
+          events: [...attempt.events, ...(passed && reviewNumbers.length > 0 ? [{ kind: "remedial-start", at }] : [])],
+        });
+        return json(await resultDetail(viewer, finalized, false));
       }
       const marks = Object.fromEntries(attempt.questions.flatMap((question) => {
         const answer = attempt.answers[question.number] ?? "";
@@ -373,15 +508,24 @@ export async function POST(request: NextRequest) {
       return json(detail(await update(viewer, attempt, { position: input.position }, true), false));
     }
     if (report(attempt).phase === "remedial" && attempt.events.some((event) => event.kind === "six-choice-exam")) {
-      const remaining = report(attempt).remedialNumbers as number[];
-      if (remaining[0] !== question.number || !question.options?.includes(input.value)) {
+      const initialNumbers = report(attempt).initialReviewNumbers as number[];
+      const priorCorrect = attempt.events.filter((event) => event.kind === "remedial-answer" && event.correct && event.number)
+        .map((event) => Number(event.number));
+      const state = attempt.remedial_state ?? {
+        initialNumbers, masteredNumbers: [...new Set(priorCorrect)],
+        roundNumbers: shuffleNumbers(initialNumbers.filter((number) => !priorCorrect.includes(number))),
+        round: 1, cursor: 0, waitingForNext: false,
+      };
+      const currentNumber = state.roundNumbers[state.cursor];
+      if (state.waitingForNext || currentNumber !== question.number || !question.options?.includes(input.value)) {
         throw new RequestError("現在の復習問題に表示された選択肢を選んでください。", 409);
       }
       const correct = input.value === question.answers[0];
       const events = [...attempt.events, { kind: "remedial-answer", at: new Date().toISOString(), number: question.number, value: input.value, correct }];
-      const completed = correct && remaining.length === 1;
+      const masteredNumbers = correct ? [...new Set([...state.masteredNumbers, question.number])] : state.masteredNumbers;
       return json(detail(await update(viewer, attempt, {
-        events, position: input.position, ...(completed ? { status: "final" } : {}),
+        events, position: input.position,
+        remedial_state: { ...state, masteredNumbers, waitingForNext: true },
       }), false));
     }
     const sixChoice = attempt.events.some((event) => event.kind === "six-choice-exam");

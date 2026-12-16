@@ -16,3 +16,4 @@ test-results/
 next-env.d.ts
 # Generated locally by Next.js if no project AGENTS.md is supplied.
 AGENTS.md
+db/paper-weak-events.sql

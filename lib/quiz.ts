@@ -6,16 +6,27 @@ export type Entry = {
   study_explanation?: string; memory_hint?: string;
   example: string; target: string; explanation: string; source: "sample" | "permitted";
 };
-export type Question = Entry & { options?: string[] };
+export type Question = Entry & { options?: string[]; planned_round?: number; planned_rounds?: number };
 export type Assignment = { id: string; date: string; numbers: number[]; withdrawn: boolean };
+export const CONFIDENCE_THRESHOLD_MS = 12_000;
 export type Attempt = {
   id: string; learner: string; assignment: string; practice: boolean; attempt_number: number;
   status: "active" | "review" | "final" | "invalid"; questions: Question[];
   answers: Record<string, string>; marks: Record<string, Mark>; revision: number;
-  events: { kind: string; at: string; number?: number; value?: string; correct?: boolean; range?: number[] }[]; deadline: string | null; started_at: string;
+  events: { kind: string; at: string; number?: number; value?: string; correct?: boolean; range?: number[]; threshold_ms?: number }[]; deadline: string | null; started_at: string;
   submitted_at: string | null; position: number; device: string | null; paused_at: string | null;
+  answer_times_ms: Record<string, number>; remedial_state: RemedialState | null;
   pause_remaining: number; pause_reason: string | null; invalid_reason: string | null;
   grade_history: { at: string; admin: string; previous: Record<string, Mark>; marks: Record<string, Mark> }[];
+};
+
+export type RemedialState = {
+  initialNumbers: number[];
+  masteredNumbers: number[];
+  roundNumbers: number[];
+  round: number;
+  cursor: number;
+  waitingForNext: boolean;
 };
 
 export function normalize(value: string) {
@@ -92,14 +103,25 @@ export function report(attempt: Attempt) {
   const examMode = !practice && attempt.events.some((event) => event.kind === "six-choice-exam");
   const remediation = examMode && attempt.events.some((event) => event.kind === "remedial-start");
   const remedialStarted = attempt.events.some((event) => event.kind === "remedial-begin");
-  const remedialNumbers = remediation
-    ? attempt.questions.filter((question) => attempt.marks[question.number] === "wrong"
-      && !attempt.events.some((event) => event.kind === "remedial-answer" && event.number === question.number && event.correct)).map(({ number }) => number)
+  const threshold = attempt.events.find((event) => event.kind === "six-choice-exam")?.threshold_ms ?? CONFIDENCE_THRESHOLD_MS;
+  const derivedReviewNumbers = remediation
+    ? attempt.questions.filter((question) => attempt.marks[String(question.number)] === "wrong"
+      || (attempt.marks[String(question.number)] === "correct" && attempt.answer_times_ms?.[String(question.number)] != null
+        && attempt.answer_times_ms[String(question.number)] >= threshold)).map(({ number }) => number)
+    : [];
+  const initialReviewNumbers = remediation
+    ? [...new Set(attempt.remedial_state?.initialNumbers ?? derivedReviewNumbers)] : [];
+  const remedialNumbers = remediation ? attempt.remedial_state
+    ? initialReviewNumbers.filter((number) => !attempt.remedial_state!.masteredNumbers.includes(number))
+    : initialReviewNumbers.filter((number) => !attempt.events.some((event) => event.kind === "remedial-answer" && event.number === number && event.correct))
     : [];
   return {
     id, assignment, practice, attempt_number, status, started_at, submitted_at, invalid_reason,
-    examMode, phase: remediation ? remedialNumbers.length ? remedialStarted ? "remedial" : "remedial-ready" : "complete" : status === "active" ? "exam" : "complete",
-    remedialNumbers,
+    examMode, phase: remediation ? remedialNumbers.length ? remedialStarted ? "remedial" : "remedial-ready"
+      : attempt.remedial_state?.waitingForNext ? "remedial" : "complete" : status === "active" ? "exam" : "complete",
+    remedialNumbers, initialReviewNumbers,
+    reviewTotal: attempt.remedial_state?.initialNumbers.length ?? initialReviewNumbers.length,
+    reviewMastered: attempt.remedial_state?.masteredNumbers.length ?? 0,
     ...tally(attempt.questions, status === "active" && !practice && !submitted_at ? {} : attempt.marks),
   };
 }

@@ -81,6 +81,9 @@ assert.ok(exam.examMode);
 assert.ok(exam.questions.every((question) => question.options.length === 6 && !question.expected && !question.number));
 await request(`/api/quiz?id=${practice.id}`, undefined, 409);
 await request(`/api/quiz?id=${exam.id}&device=${randomUUID()}`, undefined, 409);
+const slowCorrect = exam.questions[0];
+await quiz({ action: "time", id: exam.id, device, position: slowCorrect.index, elapsed_ms: 12000,
+  segment_id: randomUUID(), captured_at: new Date().toISOString() });
 for (const question of exam.questions) {
   const entry = data.find((sample) => sample.word === question.word);
   const value = question.index < 80 ? entry.answers[0] : question.options.find((option) => option !== entry.answers[0]);
@@ -88,23 +91,33 @@ for (const question of exam.questions) {
 }
 const passed = await quiz({ action: "submit", id: exam.id, device });
 assert.equal(passed.status, "active");
-assert.equal(passed.phase, "remedial");
+assert.equal(passed.phase, "remedial-ready");
 assert.equal(passed.score, 80);
 assert.equal(passed.passed, true);
-assert.equal(passed.remedialNumbers.length, 20);
-while (passed.remedialNumbers.length) {
-  const question = passed.questions.find((item) => item.number === passed.remedialNumbers[0]);
+assert.equal(new Set(passed.questions.map((question) => question.number)).size, 100);
+assert.equal(passed.concernCount, 1);
+assert.equal(passed.reviewCount, 21);
+assert.equal(passed.questions.find((question) => question.word === slowCorrect.word).classification, "concern");
+assert.equal(passed.questions.find((question) => question.word === slowCorrect.word).answerTimeMs, 12000);
+let review = await quiz({ action: "remedial-begin", id: exam.id, device });
+assert.equal(review.reviewMastered, 0, JSON.stringify({ mastered: review.reviewMastered, total: review.reviewTotal, current: review.reviewCurrentNumber }));
+let wrongOnce = false;
+while (review.status === "active") {
+  const question = review.questions.find((item) => item.number === review.reviewCurrentNumber);
   const position = exam.questions.findIndex((item) => item.word === question.word);
   const entry = data.find((sample) => sample.word === question.word);
-  const next = await quiz({ action: "answer", id: exam.id, device, position, value: entry.answers[0] });
-  passed.remedialNumbers = next.remedialNumbers;
-  passed.questions = next.questions;
-  if (!passed.remedialNumbers.length) {
-    assert.equal(next.status, "final");
-    assert.equal(next.score, 80);
-    assert.equal(next.passed, true);
-  }
+  const value = !wrongOnce ? question.options.find((option) => option !== entry.answers[0]) : entry.answers[0];
+  const answered = await quiz({ action: "answer", id: exam.id, device, position, value });
+  assert.equal(answered.reviewWaitingForNext, true, JSON.stringify({ phase: answered.phase, current: answered.reviewCurrentNumber, answered: question.number }));
+  assert.equal(answered.phase, "remedial", JSON.stringify({ phase: answered.phase, remaining: answered.remedialNumbers,
+    initial: answered.initialReviewNumbers, mastered: answered.reviewMastered, total: answered.reviewTotal, mark: answered.questions.find((item) => item.number === question.number)?.remedialMark }));
+  if (!wrongOnce) { wrongOnce = true; assert.equal(answered.reviewMastered, 0); }
+  review = await quiz({ action: "remedial-next", id: exam.id, device });
 }
+assert.equal(review.status, "final");
+assert.equal(review.score, 80);
+assert.equal(review.passed, true);
+assert.equal(review.remedialNumbers.length, 0);
 
 const failedAttempt = await quiz({ action: "start", assignment, practice: false, device, camera: true });
 assert.equal(failedAttempt.attempt_number, 2);

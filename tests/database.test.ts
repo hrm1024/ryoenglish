@@ -15,6 +15,9 @@ test("実DBスキーマでRLS、締切、停止枠、競合時の保存を確認
       insert into auth.users values ('00000000-0000-4000-8000-000000000001');
     `);
     await db.exec(await readFile("db/schema.sql", "utf8"));
+    const examMigration = await readFile("db/exam-time-remedial.sql", "utf8");
+    await db.exec(examMigration);
+    await db.exec(examMigration);
     await db.exec(await readFile("db/close-signup.sql", "utf8"));
     await db.exec(await readFile("db/login-guard.sql", "utf8"));
     await assert.rejects(db.query("insert into auth.users values ('00000000-0000-4000-8000-000000000010')"), /registration is disabled/);
@@ -40,10 +43,13 @@ test("実DBスキーマでRLS、締切、停止枠、競合時の保存を確認
     await db.exec("update public.login_attempts set window_start = statement_timestamp() - interval '5 minutes' where fingerprint = 'same'");
     assert.deepEqual((await db.query("select public.allow_login_attempt('same') as allowed")).rows, [{ allowed: true }]);
     const id = "00000000-0000-4000-8000-000000000003";
+    const remedialState = { initialNumbers: [101], masteredNumbers: [], roundNumbers: [101], round: 1, cursor: 0, waitingForNext: false };
     const result = await db.query("select revision from public.update_attempt($1, 0, $2, true)", [
-      id, JSON.stringify({ answers: { 101: "意味", 102: "保留になる回答" }, marks: { 101: "correct" } }),
+      id, JSON.stringify({ answers: { 101: "意味", 102: "保留になる回答" }, marks: { 101: "correct" }, remedial_state: remedialState }),
     ]);
     assert.deepEqual(result.rows, [{ revision: 1 }]);
+    assert.deepEqual((await db.query("select remedial_state from public.attempts where id = $1", [id])).rows,
+      [{ remedial_state: remedialState }]);
     assert.deepEqual((await db.query("select revision from public.update_attempt($1, 0, '{}', true)", [id])).rows, []);
     await db.exec("update public.attempts set deadline = now() - interval '1 minute', paused_at = now(), pause_remaining = 120000");
     await db.exec("select public.finalize_expired_exams()");
@@ -57,12 +63,12 @@ test("実DBスキーマでRLS、締切、停止枠、競合時の保存を確認
     await db.exec("select public.finalize_expired_exams()");
     assert.deepEqual((await db.query("select revision from public.attempts")).rows, [{ revision: 2 }]);
     await db.exec(`
-      insert into public.attempts (id, learner, assignment, practice, attempt_number, status, questions, answers, events, deadline)
+      insert into public.attempts (id, learner, assignment, practice, attempt_number, status, questions, answers, events, deadline, started_at)
       values ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000001',
         '00000000-0000-4000-8000-000000000002', false, 2, 'active',
         '[{"number":201,"answers":["right-201"]},{"number":202,"answers":["right-202"]},{"number":203,"answers":["right-203"]},{"number":204,"answers":["right-204"]},{"number":205,"answers":["right-205"]}]',
         '{"201":"right-201","202":"right-202","203":"right-203","204":"right-204","205":"wrong"}',
-        '[{"kind":"six-choice-exam","at":"2026-12-12T00:00:00Z"}]', now() - interval '1 minute');
+        '[{"kind":"six-choice-exam","at":"2026-12-12T00:00:00Z"}]', now() - interval '1 minute', now() - interval '30 minutes');
       select public.finalize_expired_exams();
     `);
     const timedOutExam = (await db.query("select status, deadline, marks, events from public.attempts where id = '00000000-0000-4000-8000-000000000004'")).rows as {
@@ -72,5 +78,40 @@ test("実DBスキーマでRLS、締切、停止枠、競合時の保存を確認
     assert.equal(timedOutExam[0].deadline, null);
     assert.deepEqual(timedOutExam[0].marks, { 201: "correct", 202: "correct", 203: "correct", 204: "correct", 205: "wrong" });
     assert.equal(timedOutExam[0].events.at(-1)?.kind, "remedial-start");
+    await db.exec(`insert into public.entries (number, word, answers, source)
+      select n, 'fixture-' || n, array['right-' || n], 'permitted' from generate_series(201,205) n`);
+    await db.exec(`update public.attempts set status = 'final' where id = '00000000-0000-4000-8000-000000000004';
+      insert into public.attempts (id, learner, assignment, practice, attempt_number, status, questions, events, deadline)
+      values ('00000000-0000-4000-8000-000000000007', '00000000-0000-4000-8000-000000000001',
+        '00000000-0000-4000-8000-000000000002', false, 5, 'active',
+        '[{"number":201,"answers":["right-201"]},{"number":202,"answers":["right-202"]},{"number":203,"answers":["right-203"]},{"number":204,"answers":["right-204"]},{"number":205,"answers":["right-205"]}]',
+        '[{"kind":"six-choice-exam","threshold_ms":12000}]', now() + interval '30 minutes')`);
+    const segmentId = "00000000-0000-4000-8000-000000000100";
+    const savedTime = await db.query("select revision, answer_times_ms from public.record_attempt_time_segment($1,$2,null,0,$3,201,12000,$4)",
+      ["00000000-0000-4000-8000-000000000007", "00000000-0000-4000-8000-000000000001", segmentId, new Date().toISOString()]);
+    assert.deepEqual(savedTime.rows, [{ revision: 1, answer_times_ms: { 201: 12000 } }]);
+    const duplicateTime = await db.query("select revision, answer_times_ms from public.record_attempt_time_segment($1,$2,null,1,$3,201,12000,$4)",
+      ["00000000-0000-4000-8000-000000000007", "00000000-0000-4000-8000-000000000001", segmentId, new Date().toISOString()]);
+    assert.deepEqual(duplicateTime.rows, [{ revision: 1, answer_times_ms: { 201: 12000 } }]);
+    await db.exec(`update public.attempts set status = 'final' where id = '00000000-0000-4000-8000-000000000007';
+      insert into public.attempts (id, learner, assignment, practice, attempt_number, status, questions, answers, answer_times_ms, events, deadline)
+      values ('00000000-0000-4000-8000-000000000005', '00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', false, 3, 'active',
+        '[{"number":201,"answers":["right-201"]},{"number":202,"answers":["right-202"]},{"number":203,"answers":["right-203"]},{"number":204,"answers":["right-204"]},{"number":205,"answers":["right-205"]}]',
+        '{"201":"right-201","202":"right-202","203":"right-203","204":"right-204","205":"right-205"}', '{"205":11999}',
+        '[{"kind":"six-choice-exam","threshold_ms":12000}]', now() - interval '1 minute');
+      select public.finalize_expired_exams();`);
+    assert.deepEqual((await db.query("select status from public.attempts where id = '00000000-0000-4000-8000-000000000005'")).rows,
+      [{ status: "final" }]);
+    await db.exec(`insert into public.attempts (id, learner, assignment, practice, attempt_number, status, questions, answers, answer_times_ms, events, deadline)
+      values ('00000000-0000-4000-8000-000000000006', '00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', false, 4, 'active',
+        '[{"number":201,"answers":["right-201"]},{"number":202,"answers":["right-202"]},{"number":203,"answers":["right-203"]},{"number":204,"answers":["right-204"]},{"number":205,"answers":["right-205"]}]',
+        '{"201":"right-201","202":"right-202","203":"right-203","204":"right-204","205":"right-205"}', '{"205":12000}',
+        '[{"kind":"six-choice-exam","threshold_ms":12000}]', now() - interval '1 minute');
+      select public.finalize_expired_exams();`);
+    const boundary = (await db.query("select status, events from public.attempts where id = '00000000-0000-4000-8000-000000000006'")).rows as {
+      status: string; events: { kind: string }[];
+    }[];
+    assert.equal(boundary[0].status, "active");
+    assert.equal(boundary[0].events.at(-1)?.kind, "remedial-start");
   } finally { await db.close(); }
 });

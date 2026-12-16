@@ -40,13 +40,14 @@ function token(user) {
   return `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ sub: user.id, exp: expiration })}.localfixture`;
 }
 
-const tables = new Set(["app_users", "entries", "assignments", "attempts", "learning_sessions"]);
-const keys = new Set(["id", "role", "number", "date", "learner", "status", "practice", "assignment", "withdrawn", "started_at", "attempt_number", "mode", "source", "batch_size", "updated_at"]);
+const tables = new Set(["app_users", "entries", "assignments", "attempts", "learning_sessions", "paper_weak_events"]);
+const keys = new Set(["id", "role", "number", "date", "learner", "status", "practice", "assignment", "withdrawn", "started_at", "attempt_number", "mode", "source", "batch_size", "updated_at", "source_order"]);
 const fields = {
   entries: ["number", "word", "page", "kana", "ipa", "part_of_speech", "answers", "aliases", "example", "target", "explanation", "example_translation", "study_explanation", "memory_hint", "source"],
   assignments: ["date", "numbers", "withdrawn"],
-  attempts: ["learner", "assignment", "practice", "status", "attempt_number", "questions", "deadline", "device", "events"],
+  attempts: ["learner", "assignment", "practice", "status", "attempt_number", "questions", "answers", "marks", "answer_times_ms", "remedial_state", "deadline", "device", "events"],
   learning_sessions: ["learner", "mode", "source", "scope_numbers", "batch_size", "status", "state", "covered_numbers", "miss_counts"],
+  paper_weak_events: ["learner", "source_sheet", "source_order", "number", "recorded_date", "result_label", "test_type", "test_id", "test_range", "record_source", "note"],
 };
 
 const api = createServer(async (req, res) => {
@@ -82,6 +83,13 @@ const api = createServer(async (req, res) => {
         [input.p_id, input.p_revision, input.p_patch, input.p_before_deadline]);
       return reply(res, 200, object ? result.rows[0] ?? null : result.rows);
     }
+    if (name === "record_attempt_time_segment") {
+      const input = await body(req);
+      const result = await db.query("select * from public.record_attempt_time_segment($1,$2,$3,$4,$5,$6,$7,$8)", [
+        input.p_id, input.p_learner, input.p_device, input.p_revision, input.p_segment_id, input.p_number, input.p_elapsed_ms, input.p_captured_at,
+      ]);
+      return reply(res, 200, object ? result.rows[0] ?? null : result.rows);
+    }
     if (name === "save_learning_session") {
       const input = await body(req);
       const result = await db.query("select * from public.save_learning_session($1,$2,$3,$4,$5,$6,$7)", [
@@ -94,12 +102,12 @@ const api = createServer(async (req, res) => {
     if (method === "POST") {
       const input = await body(req);
       const records = Array.isArray(input) ? input : [input];
-      const columns = fields[name];
       const conflicts = { entries: "number", assignments: "date" };
       const conflict = conflicts[name];
       const returning = [];
       await db.transaction(async (tx) => {
         for (const record of records) {
+          const columns = fields[name].filter((column) => Object.hasOwn(record, column));
           const values = columns.map((column) => record[column]);
           const placeholders = columns.map((_, index) => `$${index + 1}`).join(",");
           const set = columns.filter((column) => column !== conflict).map((column) => `${column}=excluded.${column}`).join(",");
