@@ -113,6 +113,12 @@ while (review.status === "active") {
     initial: answered.initialReviewNumbers, mastered: answered.reviewMastered, total: answered.reviewTotal, mark: answered.questions.find((item) => item.number === question.number)?.remedialMark }));
   if (!wrongOnce) { wrongOnce = true; assert.equal(answered.reviewMastered, 0); }
   review = await quiz({ action: "remedial-next", id: exam.id, device });
+  if (review.status === "active") {
+    const resumed = await request(`/api/quiz?id=${exam.id}&device=${device}`);
+    assert.equal(resumed.reviewCurrentNumber, review.reviewCurrentNumber);
+    assert.equal(resumed.reviewMastered, review.reviewMastered);
+    review = resumed;
+  }
 }
 assert.equal(review.status, "final");
 assert.equal(review.score, 80);
