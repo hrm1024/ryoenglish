@@ -139,3 +139,43 @@ test("合格後の復習は誤答と12秒以上の正解だけを対象にし、
 test("予定日の境界は日本時間を使う", () => {
   assert.equal(todayJst(new Date("2026-12-11T15:00:00.000Z")), "2026-12-12");
 });
+
+test("remedial finish is available only after every target is mastered", () => {
+  for (const targetCount of [1, 2, 5]) {
+    const targets = Array.from({ length: targetCount }, (_, index) => index + 1);
+    const questions = targets.map((number) => ({ ...word(number, [`meaning-${number}`]), options: [`meaning-${number}`, "other"] }));
+    const attempt = {
+      id: `review-${targetCount}`, learner: "learner", assignment: "assignment", practice: false, attempt_number: 1,
+      status: "active", questions,
+      answers: Object.fromEntries(targets.map((number) => [number, "other"])),
+      marks: Object.fromEntries(targets.map((number) => [number, "wrong"])), revision: 1,
+      events: [
+        { kind: "six-choice-exam", at: "2026-12-18T08:00:00Z", threshold_ms: 12_000 },
+        { kind: "remedial-start", at: "2026-12-18T08:20:00Z" },
+        { kind: "remedial-begin", at: "2026-12-18T08:21:00Z" },
+      ], deadline: null, started_at: "2026-12-18T08:00:00Z", submitted_at: "2026-12-18T08:20:00Z",
+      position: 0, device: null, paused_at: null, answer_times_ms: {},
+      remedial_state: { initialNumbers: targets, masteredNumbers: [], roundNumbers: targets, round: 1, cursor: 0, waitingForNext: false },
+      pause_remaining: 0, pause_reason: null, invalid_reason: null, grade_history: [],
+    } as Attempt;
+
+    for (let cursor = 0; cursor < targets.length; cursor++) {
+      const number = targets[cursor];
+      attempt.remedial_state = { ...attempt.remedial_state!, cursor, masteredNumbers: [...attempt.remedial_state!.masteredNumbers, number], waitingForNext: true };
+      attempt.events.push({ kind: "remedial-answer", at: new Date().toISOString(), number, value: `meaning-${number}`, correct: true });
+      assert.equal(report(attempt).reviewCanFinish, cursor === targets.length - 1,
+        `${targetCount} targets, position ${cursor + 1}`);
+      if (cursor < targets.length - 1) {
+        attempt.remedial_state = { ...attempt.remedial_state!, cursor: cursor + 1, waitingForNext: false };
+      }
+    }
+
+    const last = targets.at(-1)!;
+    attempt.remedial_state = { ...attempt.remedial_state!, masteredNumbers: targets.slice(0, -1), roundNumbers: [last], round: 2, cursor: 0, waitingForNext: true };
+    attempt.events.push({ kind: "remedial-answer", at: new Date().toISOString(), number: last, value: "other", correct: false });
+    assert.equal(report(attempt).reviewCanFinish, false, "a wrong final answer must not allow finishing");
+    attempt.remedial_state = { ...attempt.remedial_state!, masteredNumbers: targets, waitingForNext: true };
+    attempt.events.push({ kind: "remedial-answer", at: new Date().toISOString(), number: last, value: `meaning-${last}`, correct: true });
+    assert.equal(report(attempt).reviewCanFinish, true, "finishing is enabled after the retry is correct");
+  }
+});

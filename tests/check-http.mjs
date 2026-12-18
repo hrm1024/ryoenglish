@@ -129,6 +129,8 @@ while (review.status === "active") {
   assert.equal(answered.reviewWaitingForNext, true, JSON.stringify({ phase: answered.phase, current: answered.reviewCurrentNumber, answered: question.number }));
   assert.equal(answered.phase, "remedial", JSON.stringify({ phase: answered.phase, remaining: answered.remedialNumbers,
     initial: answered.initialReviewNumbers, mastered: answered.reviewMastered, total: answered.reviewTotal, mark: answered.questions.find((item) => item.number === question.number)?.remedialMark }));
+  assert.equal(answered.reviewCanFinish, answered.reviewMastered === answered.reviewTotal,
+    "finish must only be available after all review targets are mastered");
   if (!wrongOnce) { wrongOnce = true; assert.equal(answered.reviewMastered, 0); }
   const advanced = await quiz({ action: "remedial-next", id: exam.id, device, expected_revision: answered.revision });
   const duplicateAdvance = await quiz({ action: "remedial-next", id: exam.id, device, expected_revision: answered.revision });

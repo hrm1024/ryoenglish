@@ -131,6 +131,7 @@ export function report(attempt: Attempt) {
     remedialNumbers, initialReviewNumbers,
     reviewTotal: remediation ? initialReviewNumbers.length : attempt.remedial_state?.initialNumbers.length ?? 0,
     reviewMastered: attempt.remedial_state?.masteredNumbers.length ?? 0,
+    reviewCanFinish: remediation && remedialStarted && !!attempt.remedial_state?.waitingForNext && remedialNumbers.length === 0,
     ...tally(attempt.questions, status === "active" && !practice && !submitted_at ? {} : finalMarks),
   };
 }
