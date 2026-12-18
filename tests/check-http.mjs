@@ -94,11 +94,28 @@ assert.equal(passed.status, "active");
 assert.equal(passed.phase, "remedial-ready");
 assert.equal(passed.score, 80);
 assert.equal(passed.passed, true);
+assert.equal(passed.pending, 0);
+assert.equal(passed.correct + passed.wrong, 100);
+assert.equal(passed.answeredCount, 100);
 assert.equal(new Set(passed.questions.map((question) => question.number)).size, 100);
 assert.equal(passed.concernCount, 1);
 assert.equal(passed.reviewCount, 21);
 assert.equal(passed.questions.find((question) => question.word === slowCorrect.word).classification, "concern");
 assert.equal(passed.questions.find((question) => question.word === slowCorrect.word).answerTimeMs, 12000);
+const scoreBeforeReview = passed.score;
+const marksBeforeReview = structuredClone(passed.questions.map((question) => [question.number, question.mark]));
+const lateExamAnswer = await quiz({ action: "answer", id: exam.id, device, position: 0,
+  value: passed.questions[0].options.find((option) => option !== passed.questions[0].expected?.[0]) });
+assert.equal(lateExamAnswer.score, scoreBeforeReview);
+assert.deepEqual(lateExamAnswer.questions.map((question) => [question.number, question.mark]), marksBeforeReview);
+assert.equal(lateExamAnswer.revision, passed.revision);
+const duplicateSubmit = await quiz({ action: "submit", id: exam.id, device });
+assert.equal(duplicateSubmit.score, scoreBeforeReview);
+assert.equal(duplicateSubmit.revision, passed.revision);
+const abandonAfterSubmit = await quiz({ action: "abandon", id: exam.id, device });
+assert.equal(abandonAfterSubmit.status, "active");
+assert.equal(abandonAfterSubmit.score, scoreBeforeReview);
+assert.equal(abandonAfterSubmit.revision, passed.revision);
 let review = await quiz({ action: "remedial-begin", id: exam.id, device });
 assert.equal(review.reviewMastered, 0, JSON.stringify({ mastered: review.reviewMastered, total: review.reviewTotal, current: review.reviewCurrentNumber }));
 let wrongOnce = false;
@@ -107,12 +124,21 @@ while (review.status === "active") {
   const position = exam.questions.findIndex((item) => item.word === question.word);
   const entry = data.find((sample) => sample.word === question.word);
   const value = !wrongOnce ? question.options.find((option) => option !== entry.answers[0]) : entry.answers[0];
-  const answered = await quiz({ action: "answer", id: exam.id, device, position, value });
+  const answered = await quiz({ action: "answer", id: exam.id, device, position, review_number: question.number,
+    expected_revision: review.revision, value });
   assert.equal(answered.reviewWaitingForNext, true, JSON.stringify({ phase: answered.phase, current: answered.reviewCurrentNumber, answered: question.number }));
   assert.equal(answered.phase, "remedial", JSON.stringify({ phase: answered.phase, remaining: answered.remedialNumbers,
     initial: answered.initialReviewNumbers, mastered: answered.reviewMastered, total: answered.reviewTotal, mark: answered.questions.find((item) => item.number === question.number)?.remedialMark }));
   if (!wrongOnce) { wrongOnce = true; assert.equal(answered.reviewMastered, 0); }
-  review = await quiz({ action: "remedial-next", id: exam.id, device });
+  const advanced = await quiz({ action: "remedial-next", id: exam.id, device, expected_revision: answered.revision });
+  const duplicateAdvance = await quiz({ action: "remedial-next", id: exam.id, device, expected_revision: answered.revision });
+  assert.equal(duplicateAdvance.revision, advanced.revision);
+  assert.equal(duplicateAdvance.reviewCurrentNumber, advanced.reviewCurrentNumber);
+  const duplicateReviewAnswer = await quiz({ action: "answer", id: exam.id, device, position, review_number: question.number,
+    expected_revision: answered.revision, value: entry.answers[0] });
+  assert.equal(duplicateReviewAnswer.revision, advanced.revision);
+  assert.equal(duplicateReviewAnswer.reviewCurrentNumber, advanced.reviewCurrentNumber);
+  review = advanced;
   if (review.status === "active") {
     const resumed = await request(`/api/quiz?id=${exam.id}&device=${device}`);
     assert.equal(resumed.reviewCurrentNumber, review.reviewCurrentNumber);

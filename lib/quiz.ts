@@ -98,19 +98,28 @@ export function tally(questions: Question[], marks: Record<string, Mark>) {
   };
 }
 
+/** A submitted six-choice exam is scored only from its recorded answer and answer key.
+ * Missing answers or missing legacy marks are wrong, never pending. */
+export function settledExamMarks(attempt: Attempt): Record<string, Mark> {
+  return Object.fromEntries(attempt.questions.map((question) => [
+    String(question.number), attempt.answers[String(question.number)] === question.answers[0] ? "correct" : "wrong",
+  ])) as Record<string, Mark>;
+}
+
 export function report(attempt: Attempt) {
   const { id, assignment, practice, attempt_number, status, started_at, submitted_at, invalid_reason } = attempt;
   const examMode = !practice && attempt.events.some((event) => event.kind === "six-choice-exam");
   const remediation = examMode && attempt.events.some((event) => event.kind === "remedial-start");
   const remedialStarted = attempt.events.some((event) => event.kind === "remedial-begin");
   const threshold = attempt.events.find((event) => event.kind === "six-choice-exam")?.threshold_ms ?? CONFIDENCE_THRESHOLD_MS;
+  const finalMarks = examMode && submitted_at ? settledExamMarks(attempt) : attempt.marks;
   const derivedReviewNumbers = remediation
-    ? attempt.questions.filter((question) => attempt.marks[String(question.number)] === "wrong"
-      || (attempt.marks[String(question.number)] === "correct" && attempt.answer_times_ms?.[String(question.number)] != null
+    ? attempt.questions.filter((question) => finalMarks[String(question.number)] === "wrong"
+      || (finalMarks[String(question.number)] === "correct" && attempt.answer_times_ms?.[String(question.number)] != null
         && attempt.answer_times_ms[String(question.number)] >= threshold)).map(({ number }) => number)
     : [];
   const initialReviewNumbers = remediation
-    ? [...new Set(attempt.remedial_state?.initialNumbers ?? derivedReviewNumbers)] : [];
+    ? [...new Set([...derivedReviewNumbers, ...(attempt.remedial_state?.initialNumbers ?? [])])] : [];
   const remedialNumbers = remediation ? attempt.remedial_state
     ? initialReviewNumbers.filter((number) => !attempt.remedial_state!.masteredNumbers.includes(number))
     : initialReviewNumbers.filter((number) => !attempt.events.some((event) => event.kind === "remedial-answer" && event.number === number && event.correct))
@@ -120,9 +129,9 @@ export function report(attempt: Attempt) {
     examMode, phase: remediation ? remedialNumbers.length ? remedialStarted ? "remedial" : "remedial-ready"
       : attempt.remedial_state?.waitingForNext ? "remedial" : "complete" : status === "active" ? "exam" : "complete",
     remedialNumbers, initialReviewNumbers,
-    reviewTotal: attempt.remedial_state?.initialNumbers.length ?? initialReviewNumbers.length,
+    reviewTotal: remediation ? initialReviewNumbers.length : attempt.remedial_state?.initialNumbers.length ?? 0,
     reviewMastered: attempt.remedial_state?.masteredNumbers.length ?? 0,
-    ...tally(attempt.questions, status === "active" && !practice && !submitted_at ? {} : attempt.marks),
+    ...tally(attempt.questions, status === "active" && !practice && !submitted_at ? {} : finalMarks),
   };
 }
 

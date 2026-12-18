@@ -11,7 +11,7 @@ type Summary = {
   id: string; assignment: string; practice: boolean; attempt_number: number;
   status: "active" | "review" | "final" | "invalid"; score: number; total: number;
   pending: number; correct: number; partial: number; wrong: number; passed: boolean;
-  invalid_reason: string | null; started_at: string; examMode?: boolean; phase?: "exam" | "remedial-ready" | "remedial" | "complete"; remedialNumbers?: number[];
+  invalid_reason: string | null; started_at: string; submitted_at?: string | null; examMode?: boolean; phase?: "exam" | "remedial-ready" | "remedial" | "complete"; remedialNumbers?: number[];
   reviewTotal?: number; reviewMastered?: number; reviewCurrentNumber?: number; reviewRound?: number; reviewWaitingForNext?: boolean;
   initialReviewNumbers?: number[]; errorCount?: number; concernCount?: number; reviewCount?: number; confidenceThresholdMs?: number;
 };
@@ -24,7 +24,7 @@ type Item = {
   history?: { appearances: number; correct: number; wrong: number; last_appearance: string | null; last_wrong: string | null; concern_count: number; latest_answer_time_ms: number | null; latest_mark: "correct" | "wrong" | null } | null;
 };
 type Detail = Summary & {
-  now: number; deadline: number | null; paused: boolean; cameraPaused: boolean;
+  revision: number; now: number; deadline: number | null; paused: boolean; cameraPaused: boolean;
   sample: boolean;
   pauseRemaining: number; pausedUntil: number; position: number; questions: Item[];
   events: { kind: string; at: string }[]; answeredCount: number;
@@ -194,6 +194,7 @@ export function Workspace() {
   const [dictionaryOpen, setDictionaryOpen] = useState(false);
   const [completeSet, setCompleteSet] = useState(false);
   const [today, setToday] = useState("2026-12-12");
+  const attemptRef = useRef<Detail | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const video = useRef<HTMLVideoElement | null>(null);
   const draftRef = useRef<Record<number, string>>({});
@@ -230,6 +231,9 @@ export function Workspace() {
   }, []);
 
   const show = useCallback((data: Detail) => {
+    const current = attemptRef.current;
+    if (current?.id === data.id && data.revision < current.revision) return;
+    attemptRef.current = data;
     setAttempt(data);
     setReceived(performance.now());
     setClock(performance.now());
@@ -252,6 +256,7 @@ export function Workspace() {
     setConfirm(null);
     setStudyMode(null);
     setCompleteSet(false);
+    attemptRef.current = null;
     setAttempt(null);
     setOverview(null);
     setRole(next);
@@ -552,6 +557,7 @@ export function Workspace() {
 
   function closeDetail() {
     if (running) return;
+    attemptRef.current = null;
     setAttempt(null); setCompleteSet(false); setError(""); setNotice("");
     void load().catch((issue: Error) => setError(issue.message));
   }
@@ -572,6 +578,7 @@ export function Workspace() {
         draftRef.current = {};
         setDrafts({});
         if (document.fullscreenElement) await document.exitFullscreen();
+        attemptRef.current = null;
         setAttempt(null);
         setCompleteSet(false);
       }
@@ -804,11 +811,12 @@ export function Workspace() {
     {attempt && <section className="card test">
       <div className="test-head"><div><h2>{attemptLabels(attempt)}</h2>
         {attempt.sample && <p className="muted">自作サンプル · 市販の単語帳とは内容が異なります</p>}
-        {active && <p>{role === "learner" && `第${index + 1}問 · `}{attempt.answeredCount} / {attempt.total}問 回答済み
+        {active && <p>{role === "learner" && `第${index + 1}問 · `}{attempt.submitted_at && attempt.examMode
+          ? `${attempt.total} / ${attempt.total}問 採点済み` : `${attempt.answeredCount} / ${attempt.total}問 回答済み`}
           {attempt.practice && ` · ${attempt.score}点 · セット ${Math.floor(index / 30) + 1} / ${Math.ceil(attempt.total / 30)}`}</p>}</div>
         {active && !attempt.practice && attempt.phase !== "remedial" && attempt.phase !== "remedial-ready" && <strong className="timer" aria-label="残り時間">{timeText}</strong>}
         {!running && <button className="quiet" onClick={closeDetail}>ホームへ</button>}
-        {active && !attempt.practice && role === "learner" && <button className="quiet" disabled={busy} onClick={() => void abandonExam()}>中止してホーム画面に戻る（解いたデータは破棄されます）</button>}
+        {active && !attempt.practice && !attempt.submitted_at && role === "learner" && <button className="quiet" disabled={busy} onClick={() => void abandonExam()}>中止してホーム画面に戻る（解いたデータは破棄されます）</button>}
       </div>
       {active && !attempt.practice && attempt.phase !== "remedial" && attempt.phase !== "remedial-ready" && <p className="muted">タイマー停止枠 残り {Math.max(0, Math.ceil((attempt.pauseRemaining - (attempt.paused ? elapsed : 0)) / 1000))}秒</p>}
       {active && role === "admin" && <><p>{attempt.paused ? "一時停止中" : "受験中"}</p>
@@ -891,19 +899,19 @@ export function Workspace() {
               return <button key={option} className={attempt.phase === "remedial" && item.remedialMark ? item.remedialMark === "correct" && selected ? "good" : item.remedialMark === "wrong" && selected ? "bad" : "secondary" : selected ? "answered" : "secondary"}
                 disabled={busy || (attempt.phase === "remedial" && !!item.remedialMark) || (attempt.phase === "exam" && answered && editingAnswer !== currentPosition)}
                 onClick={() => attempt.phase === "remedial"
-                  ? void perform(async () => { const next = await mutate({ action: "answer", id: attempt.id, position: currentPosition, value: option }); show(next); if (next.status === "final") await load(); })
+                  ? void perform(async () => { const next = await mutate({ action: "answer", id: attempt.id, position: currentPosition, review_number: item.number, expected_revision: attempt.revision, value: option }); show(next); if (next.status === "final") await load(); })
                   : void perform(() => chooseExamAnswer(option))}>{option}</button>;
             })}</div>
             {attempt.phase === "remedial" && item.remedialMark === "wrong" && <div className="study-feedback bad" role="status">
               <strong>不正解。次はきっと大丈夫。</strong>
               <p>正しい意味：{item.expected?.join('、')}</p>
               {item.example_translation && <p>例文の日本語訳：{emphasizeTargets(item.example_translation, item.example_translation_targets)}</p>}
-              <button disabled={busy} onClick={() => void perform(async () => show(await mutate({ action: "remedial-next", id: attempt.id })))}>次へ</button>
+              <button disabled={busy} onClick={() => void perform(async () => show(await mutate({ action: "remedial-next", id: attempt.id, expected_revision: attempt.revision })))}>次へ</button>
             </div>}
             {attempt.phase === "remedial" && item.remedialMark === "correct" && <div className="study-feedback good" role="status">
               <strong>正解！この単語はマスター 🎉</strong>
               <button disabled={busy} onClick={() => void perform(async () => {
-                const next = await mutate({ action: "remedial-next", id: attempt.id }); show(next);
+                const next = await mutate({ action: "remedial-next", id: attempt.id, expected_revision: attempt.revision }); show(next);
                 if (next.status === "final") await load();
               })}>{attempt.remedialNumbers?.length === 1 ? "復習を完了する" : "次へ"}</button>
             </div>}
@@ -960,7 +968,7 @@ export function Workspace() {
         {(!attempt.examMode || role === "learner") && <p>○ {attempt.correct}{attempt.examMode ? "" : `　△ ${attempt.partial}`}　× {attempt.wrong}</p>}
         {attempt.examMode && attempt.status === "final" && !attempt.passed && role === "learner" && <button className="secondary" onClick={() => {
           const assignment = overview?.assignments.find((item) => item.id === attempt.assignment);
-          setAttempt(null); setConfirm(assignment ?? null);
+          attemptRef.current = null; setAttempt(null); setConfirm(assignment ?? null);
         }}>もう一度受験する</button>}
         <form onSubmit={grade}>
           <div className="results">{(attempt.examMode && role === "learner"

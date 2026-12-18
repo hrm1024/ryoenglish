@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { exactMark, makeQuestions, minutesFor, parseRanges, report, tally, todayJst, type Attempt, type Entry } from "../lib/quiz";
+import { exactMark, makeQuestions, minutesFor, parseRanges, report, settledExamMarks, tally, todayJst, type Attempt, type Entry, type Mark } from "../lib/quiz";
 import { collectWeakNumbers, collectWeakWordHistory, type PaperWeakEvent, type WeakAttempt } from "../lib/weak-words";
 
 const word = (number: number, answers: string[], aliases: string[] = []): Entry => ({
@@ -80,6 +80,38 @@ test("100問の合格判定は80問以上を必要とし、6択を生成する",
   const marks79 = Object.fromEntries(questions.map((question, index) => [question.number, index < 79 ? "correct" : "wrong"] as const));
   assert.equal(tally(questions, marks80).passed, true);
   assert.equal(tally(questions, marks79).passed, false);
+});
+
+test("提出済み6択は回答記録から100問を再採点し、欠落したmarkを未回答不合格にしない", () => {
+  const questions = Array.from({ length: 100 }, (_, index) => ({
+    ...word(index + 1, [`meaning-${index + 1}`]), options: [`meaning-${index + 1}`, "other"],
+  }));
+  const answers = Object.fromEntries(questions.slice(0, 90).map((question, index) => [
+    question.number, index < 85 ? question.answers[0] : "other",
+  ]));
+  const marks = Object.fromEntries(questions.slice(0, 85).map((question) => [question.number, "correct"] as const)) as Record<number, Mark>;
+  for (const question of questions.slice(85, 99)) marks[question.number] = "wrong";
+  const attempt = {
+    id: "submitted", learner: "learner", assignment: "assignment", practice: false, attempt_number: 1,
+    status: "active", questions, answers, marks, revision: 14,
+    events: [
+      { kind: "six-choice-exam", at: "2026-12-18T08:00:00Z", threshold_ms: 12_000 },
+      { kind: "remedial-start", at: "2026-12-18T08:20:00Z" },
+    ], deadline: null, started_at: "2026-12-18T08:00:00Z", submitted_at: "2026-12-18T08:20:00Z",
+    position: 89, device: "device", paused_at: null, answer_times_ms: Object.fromEntries(questions.slice(0, 12).map((question) => [question.number, 12_000])),
+    remedial_state: null, pause_remaining: 0, pause_reason: null, invalid_reason: null, grade_history: [],
+  } as Attempt;
+
+  const canonical = settledExamMarks(attempt);
+  assert.equal(Object.keys(canonical).length, 100);
+  assert.equal(canonical[100], "wrong");
+  const summary = report(attempt);
+  assert.equal(summary.correct, 85);
+  assert.equal(summary.wrong, 15);
+  assert.equal(summary.pending, 0);
+  assert.equal(summary.score, 85);
+  assert.equal(summary.passed, true);
+  assert.equal(summary.initialReviewNumbers.length, 27);
 });
 
 test("合格後の復習は誤答と12秒以上の正解だけを対象にし、正解済みを除外する", () => {
