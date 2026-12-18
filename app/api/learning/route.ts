@@ -32,7 +32,7 @@ async function weakHistory(viewer: Viewer) {
   const attempts: WeakAttempt[] = [];
   for (let offset = 0; ; offset += pageSize) {
     const { data, error } = await viewer.db.from("attempts")
-      .select("id,status,submitted_at,questions,marks,events")
+      .select("id,status,submitted_at,questions,answers,marks,events")
       .eq("learner", viewer.id).neq("status", "invalid").not("submitted_at", "is", null)
       .contains("events", [{ kind: "six-choice-exam" }])
       .order("started_at", { ascending: true }).range(offset, offset + pageSize - 1);

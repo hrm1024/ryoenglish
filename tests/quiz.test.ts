@@ -179,3 +179,14 @@ test("remedial finish is available only after every target is mastered", () => {
     assert.equal(report(attempt).reviewCanFinish, true, "finishing is enabled after the retry is correct");
   }
 });
+
+test("苦手語集計は送信回答を基準にし、古いmarksとの不一致を補正する", () => {
+  const attempts: WeakAttempt[] = [{
+    id: "legacy", status: "final", submitted_at: "2026-12-18T12:00:00Z",
+    events: [{ kind: "six-choice-exam" }],
+    questions: [{ number: 701, answers: ["right-701"] }, { number: 702, answers: ["right-702"] }],
+    answers: { 701: "right-701", 702: "wrong-702" },
+    marks: { 701: "wrong", 702: "correct" },
+  }];
+  assert.deepEqual(collectWeakNumbers(attempts, []), [702]);
+});

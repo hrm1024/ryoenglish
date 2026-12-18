@@ -12,6 +12,7 @@ function exam(id: string, assignment: string, started_at: string,
   answers: Array<{ number: number; mark: "correct" | "wrong"; time?: number; round?: number }>): HistoryAttempt {
   return { id, assignment, status: "final", practice: false, started_at, submitted_at: started_at,
     questions: answers.map(({ number, round }) => question(number, round)),
+    answers: Object.fromEntries(answers.map(({ number, mark }) => [number, mark === "correct" ? `meaning-${number}` : "wrong"])),
     marks: Object.fromEntries(answers.map(({ number, mark }) => [number, mark])),
     answer_times_ms: Object.fromEntries(answers.flatMap(({ number, time }) => time === undefined ? [] : [[number, time]])),
     events: [{ kind: "six-choice-exam", at: started_at, threshold_ms: 12_000 }] };
@@ -76,4 +77,14 @@ test("本番範囲は重複番号を一語として数え、100語未満なら�
   const enough = [...scope, entry(100)];
   const selected = selectExamEntries(enough, 100, () => 0.5);
   assert.equal(new Set(selected.map(({ number }) => number)).size, 100);
+});
+
+test("submitted answers are authoritative when historical marks are absent or inconsistent", () => {
+  const base = exam("answers-source", "d1", "2026-12-10T00:00:00Z", [
+    { number: 31, mark: "wrong" }, { number: 32, mark: "wrong" },
+  ]);
+  const inconsistent = { ...base, answers: { 31: "meaning-31", 32: "wrong" }, marks: { 31: "wrong", 32: "correct" } as const };
+  const stats = collectExamStats([inconsistent]);
+  assert.equal(stats.get(31)?.latest_mark, "correct");
+  assert.equal(stats.get(32)?.latest_mark, "wrong");
 });

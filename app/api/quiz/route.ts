@@ -109,7 +109,7 @@ async function allExamHistory(viewer: Viewer, learnerId = viewer.id) {
   const attempts: HistoryAttempt[] = [];
   for (let offset = 0; ; offset += pageSize) {
     const { data, error } = await viewer.db.from("attempts")
-      .select("id,assignment,status,practice,started_at,submitted_at,questions,marks,events,answer_times_ms")
+      .select("id,assignment,status,practice,started_at,submitted_at,questions,answers,marks,events,answer_times_ms")
       .eq("learner", learnerId).eq("practice", false).neq("status", "invalid")
       .contains("events", [{ kind: "six-choice-exam" }])
       .order("started_at", { ascending: true }).range(offset, offset + pageSize - 1);

@@ -2,8 +2,9 @@ export type WeakAttempt = {
   id: string;
   status: string;
   submitted_at: string | null;
-  questions: Array<{ number: number }>;
+  questions: Array<{ number: number; answers?: string[] }>;
   marks: Record<string, string>;
+  answers?: Record<string, string>;
   events: Array<{ kind: string; at?: string; range?: number[] }>;
 };
 
@@ -43,8 +44,11 @@ export function collectWeakWordHistory(attempts: WeakAttempt[], paperEvents: Pap
     if (attempt.status === "invalid" || !attempt.submitted_at
       || !attempt.events?.some((event) => event.kind === "six-choice-exam")) continue;
     for (const question of attempt.questions ?? []) {
-      // Submit stores unanswered questions as wrong as well, so marks—not answer text—is authoritative.
-      if (attempt.marks?.[String(question.number)] === "wrong") {
+      // Use submitted answers and the saved answer key so stale/missing marks cannot diverge from scoring.
+      const key = String(question.number);
+      const expected = question.answers?.[0];
+      const wrong = attempt.answers ? attempt.answers[key] !== expected : attempt.marks?.[key] === "wrong";
+      if (wrong) {
         record(Number(question.number), "six-choice", attempt.submitted_at);
       }
     }

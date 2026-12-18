@@ -1,7 +1,7 @@
 import { CONFIDENCE_THRESHOLD_MS, type Attempt, type Entry } from "./quiz";
 
 export type HistoryAttempt = Pick<Attempt,
-  "id" | "assignment" | "status" | "practice" | "started_at" | "submitted_at" | "questions" | "marks" | "events" | "answer_times_ms"
+  "id" | "assignment" | "status" | "practice" | "started_at" | "submitted_at" | "questions" | "answers" | "marks" | "events" | "answer_times_ms"
 >;
 
 export type WordExamStats = {
@@ -31,7 +31,7 @@ export function collectExamStats(attempts: HistoryAttempt[]) {
         answer_times_ms: [], concern_count: 0, latest_concern: false, latest_answer_time_ms: null, latest_mark: null,
       };
       const date = attempt.submitted_at;
-      const mark = attempt.marks?.[String(number)] === "correct" ? "correct" : "wrong";
+      const mark = attempt.answers[String(number)] === question.answers[0] ? "correct" : "wrong";
       const time = Number.isFinite(attempt.answer_times_ms?.[String(number)])
         ? Math.max(0, attempt.answer_times_ms[String(number)]) : null;
       const threshold = attempt.events.find((event) => event.kind === "six-choice-exam")?.threshold_ms
