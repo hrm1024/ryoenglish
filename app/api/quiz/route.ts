@@ -4,7 +4,7 @@ import {
   CONFIDENCE_THRESHOLD_MS, exactMark, makeQuestions, parseRanges, report, secondsFor, todayJst,
   type Assignment, type Attempt, type Entry, type Mark,
 } from "../../../lib/quiz";
-import { collectExamStats, selectExamEntries, type HistoryAttempt, type PaperWeakEvent } from "../../../lib/exam-history";
+import { collectExamStats, selectExamEntries, type HistoryAttempt } from "../../../lib/exam-history";
 import { failure, identity, json, RequestError, sameOrigin } from "../../../lib/supabase";
 
 type Viewer = Awaited<ReturnType<typeof identity>>;
@@ -119,32 +119,20 @@ async function allExamHistory(viewer: Viewer, learnerId = viewer.id) {
   return attempts;
 }
 
-async function paperWeakEvents(viewer: Viewer) {
-  const pageSize = 500;
-  const result: PaperWeakEvent[] = [];
-  for (let offset = 0; ; offset += pageSize) {
-    const { data, error } = await viewer.db.from("paper_weak_events")
-      .select("number,test_id,recorded_date").eq("learner", viewer.id)
-      .order("source_order", { ascending: true }).range(offset, offset + pageSize - 1);
-    check(error);
-    result.push(...((data ?? []) as PaperWeakEvent[]));
-    if ((data?.length ?? 0) < pageSize) break;
-  }
-  return result;
-}
-
 async function resultDetail(viewer: Viewer, attempt: Attempt, admin: boolean) {
   const result = detail(attempt, admin);
   if (!report(attempt).examMode || !attempt.submitted_at) return result;
-  const history = await allExamHistory(viewer, attempt.learner);
-  const stats = collectExamStats(history);
+  // Historical aggregates are supplementary result metadata. A history-query outage
+  // must not turn a successfully saved submission into an apparent submission failure.
+  let stats: ReturnType<typeof collectExamStats> | null = null;
+  try { stats = collectExamStats(await allExamHistory(viewer, attempt.learner)); } catch { /* keep submission result available */ }
   const threshold = attempt.events.find((event) => event.kind === "six-choice-exam")?.threshold_ms ?? CONFIDENCE_THRESHOLD_MS;
   const questions = (result.questions as Array<Record<string, unknown> & { number?: number; mark?: Mark }>).map((question) => {
     const number = Number(question.number);
     const time = attempt.answer_times_ms?.[String(number)] ?? null;
     const classification = question.mark === "wrong" ? "wrong" : question.mark === "correct" && time !== null
       ? time >= threshold ? "concern" : "normal" : "unknown";
-    return { ...question, answerTimeMs: time, classification, history: stats.get(number) ?? null };
+    return { ...question, answerTimeMs: time, classification, history: stats?.get(number) ?? null };
   });
   const concernCount = questions.filter((question) => question.classification === "concern").length;
   const errorCount = questions.filter((question) => question.classification === "wrong").length;
@@ -239,9 +227,7 @@ async function start(viewer: Viewer, input: Extract<Action, { action: "start" }>
   let selected: Entry[];
   if (input.practice) selected = scope;
   else {
-    const history = await allExamHistory(viewer);
-    const paper = await paperWeakEvents(viewer);
-    try { selected = selectExamEntries(scope, history, paper, assignment.id) as Entry[]; }
+    try { selected = selectExamEntries(scope); }
     catch (error) { throw new RequestError((error as Error).message, 409); }
   }
   if (!input.practice && selected.length !== 100) throw new RequestError("本番テストには、登録済みの試験範囲が100語以上必要です。", 409);

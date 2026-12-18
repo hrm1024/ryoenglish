@@ -22,7 +22,8 @@ try {
   await waitFor("http://127.0.0.1:3013/health");
   start(["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", "3014"], {
     ...process.env, SUPABASE_URL: "http://127.0.0.1:3013",
-    SUPABASE_PUBLISHABLE_KEY: "fixture-publishable", SUPABASE_SECRET_KEY: "fixture-service",
+    SUPABASE_PUBLISHABLE_KEY: "fixture-publishable", RYO_SUPABASE_SECRET_KEY: "fixture-new-service",
+    SUPABASE_SECRET_KEY: "fixture-old-service",
   });
   await waitFor(origin);
   const script = start(["tests/check-http.mjs"], { ...process.env, RYO_CHECK_URL: origin });

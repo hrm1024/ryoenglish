@@ -22,7 +22,7 @@
 
 環境変数名:
 
-- 必須: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`
+- 必須: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `RYO_SUPABASE_SECRET_KEY`（Integration管理変数を使う場合は `SUPABASE_SECRET_KEY` にフォールバック）
 - 任意: `RYO_LEARNER_EMAIL`, `RYO_ADMIN_EMAIL`, `APP_ORIGIN`
 
 実教材・個人データ・秘密情報をローカル環境以外へコピーしないでください。`private/` と環境ファイルはGit管理対象外です。教材データの利用条件は別途確認が必要です。

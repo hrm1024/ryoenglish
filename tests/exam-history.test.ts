@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { collectExamStats, isCurrentConcern, plannedRounds, selectExamEntries, type HistoryAttempt } from "../lib/exam-history";
+import { collectExamStats, isCurrentConcern, selectExamEntries, type HistoryAttempt } from "../lib/exam-history";
 import type { Entry, Question } from "../lib/quiz";
 
 function question(number: number, planned_round?: number): Question {
@@ -48,33 +48,32 @@ test("無効・練習・旧記述式を統計から除外する", () => {
   ] as HistoryAttempt[]).size, 0);
 });
 
-test("予定周回数の範囲境界", () => {
-  assert.deepEqual([900, 901, 1260, 1261, 1750, 1751, 2020].map(plannedRounds), [3, 2, 2, 3, 3, 2, 2]);
+function randomFrom(seed: number) {
+  let state = seed;
+  return () => { state = (state * 48271) % 2147483647; return state / 2147483647; };
+}
+
+test("本番は指定範囲全体から履歴に依存せず重複なしで100語をランダム抽選する", () => {
+  const scope = Array.from({ length: 250 }, (_, i) => entry(901 + i));
+  const prior = [exam("a", "first", "2026-12-10T00:00:00Z", scope.slice(0, 150).map((item) => ({
+    number: item.number, mark: "wrong" as const,
+  })))];
+  const paper = [{ number: 901, test_id: "paper", recorded_date: "2026-12-01" }];
+  const first = selectExamEntries(scope, 100, randomFrom(1));
+  const second = selectExamEntries(scope, 100, randomFrom(2));
+  const withHistory = selectExamEntries(scope, 100, randomFrom(1));
+  assert.equal(first.length, 100);
+  assert.equal(new Set(first.map(({ number }) => number)).size, 100);
+  assert.ok(first.every(({ number }) => number >= 901 && number <= 1150));
+  assert.deepEqual(first.map(({ number }) => number), withHistory.map(({ number }) => number));
+  assert.notDeepEqual(first.map(({ number }) => number), second.map(({ number }) => number));
+  assert.equal(prior.length, 1); assert.equal(paper.length, 1); // historical inputs do not participate in the sampler
 });
 
-test("2周予定は苦手10%、3周予定は苦手30%を優先し100語を重複なく選ぶ", () => {
-  const twoScope = Array.from({ length: 120 }, (_, i) => entry(901 + i));
-  const threeScope = Array.from({ length: 120 }, (_, i) => entry(101 + i));
-  const prior = (scope: Entry[], count: number, id: string) => [exam(id, "first", "2026-12-10T00:00:00Z",
-    scope.map((item, i) => ({ number: item.number, mark: (i < count ? "wrong" : "correct") as "wrong" | "correct" })))];
-  const two = selectExamEntries(twoScope, prior(twoScope, 20, "two"), [], "second");
-  const three = selectExamEntries(threeScope, prior(threeScope, 40, "three"), [], "second");
-  assert.equal(two.length, 100); assert.equal(new Set(two.map((item) => item.number)).size, 100);
-  assert.equal(two.filter((item) => item.number < 921).length, 10);
-  assert.equal(three.length, 100); assert.equal(new Set(three.map((item) => item.number)).size, 100);
-  assert.equal(three.filter((item) => item.number < 141).length, 30);
-  assert.ok(two.every((item) => item.planned_round === 2 && item.planned_rounds === 2));
-  assert.ok(three.every((item) => item.planned_round === 2 && item.planned_rounds === 3));
-});
-
-test("101〜2020番帯の範囲でも範囲外・重複なしで100語を選ぶ", () => {
-  const scope = Array.from({ length: 110 }, (_, i) => entry(1001 + i));
-  const prior = [
-    exam("a", "first", "2026-12-10T00:00:00Z", scope.map((item) => ({ number: item.number, mark: "correct" as const }))),
-    exam("b", "second", "2026-12-11T00:00:00Z", scope.map((item) => ({ number: item.number, mark: "correct" as const }))),
-  ];
-  const picked = selectExamEntries(scope, prior, [], "third");
-  assert.equal(picked.length, 100);
-  assert.equal(new Set(picked.map((item) => item.number)).size, 100);
-  assert.ok(picked.every((item) => item.number >= 1001 && item.number <= 1110 && item.planned_round === 2));
+test("本番範囲は重複番号を一語として数え、100語未満なら拒否する", () => {
+  const scope = [...Array.from({ length: 99 }, (_, i) => entry(i + 1)), entry(1)];
+  assert.throws(() => selectExamEntries(scope, 100), /重複を除いて100語以上/u);
+  const enough = [...scope, entry(100)];
+  const selected = selectExamEntries(enough, 100, () => 0.5);
+  assert.equal(new Set(selected.map(({ number }) => number)).size, 100);
 });

@@ -10,10 +10,14 @@ export class RequestError extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
 }
 
+export function configuredSupabaseSecret(env: Record<string, string | undefined> = process.env) {
+  return env.RYO_SUPABASE_SECRET_KEY || env.SUPABASE_SECRET_KEY;
+}
+
 function config() {
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_PUBLISHABLE_KEY;
-  const secret = process.env.SUPABASE_SECRET_KEY;
+  const secret = configuredSupabaseSecret();
   if (!url || !key || !secret) throw new RequestError("サーバーのDB設定が完了していません。", 503);
   return { url, key, secret };
 }

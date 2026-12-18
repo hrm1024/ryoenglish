@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import postgres from "postgres";
 
-const { LOCALAPPDATA, POSTGRES_PRISMA_URL, POSTGRES_URL, SUPABASE_URL, SUPABASE_SECRET_KEY } = process.env;
+const { LOCALAPPDATA, POSTGRES_PRISMA_URL, POSTGRES_URL, SUPABASE_URL } = process.env;
+const SUPABASE_SECRET_KEY = process.env.RYO_SUPABASE_SECRET_KEY || process.env.SUPABASE_SECRET_KEY;
 if (!LOCALAPPDATA || !(POSTGRES_PRISMA_URL || POSTGRES_URL) || !SUPABASE_URL || !SUPABASE_SECRET_KEY) {
   throw new Error("無料プロジェクトと確認済みのDB接続・Supabaseキーを環境変数に設定してください。");
 }

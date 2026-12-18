@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { exactMark, makeQuestions, minutesFor, parseRanges, tally, todayJst, type Entry } from "../lib/quiz";
+import { exactMark, makeQuestions, minutesFor, parseRanges, report, tally, todayJst, type Attempt, type Entry } from "../lib/quiz";
 import { collectWeakNumbers, collectWeakWordHistory, type PaperWeakEvent, type WeakAttempt } from "../lib/weak-words";
 
 const word = (number: number, answers: string[], aliases: string[] = []): Entry => ({
@@ -80,6 +80,28 @@ test("100問の合格判定は80問以上を必要とし、6択を生成する",
   const marks79 = Object.fromEntries(questions.map((question, index) => [question.number, index < 79 ? "correct" : "wrong"] as const));
   assert.equal(tally(questions, marks80).passed, true);
   assert.equal(tally(questions, marks79).passed, false);
+});
+
+test("合格後の復習は誤答と12秒以上の正解だけを対象にし、正解済みを除外する", () => {
+  const questions = [1, 2, 3].map((number) => ({ ...word(number, [`meaning-${number}`]), options: [`meaning-${number}`, "other"] }));
+  const attempt = {
+    id: "attempt", learner: "learner", assignment: "assignment", practice: false, attempt_number: 1,
+    status: "active", questions, answers: { 1: "wrong", 2: "meaning-2", 3: "meaning-3" },
+    marks: { 1: "wrong", 2: "correct", 3: "correct" }, revision: 1,
+    events: [
+      { kind: "six-choice-exam", at: "2026-12-17T00:00:00Z", threshold_ms: 12_000 },
+      { kind: "remedial-start", at: "2026-12-17T00:20:00Z" },
+    ], deadline: null, started_at: "2026-12-17T00:00:00Z", submitted_at: "2026-12-17T00:20:00Z",
+    position: 0, device: null, paused_at: null, answer_times_ms: { 1: 15_000, 2: 12_000, 3: 11_999 },
+    remedial_state: null, pause_remaining: 0, pause_reason: null, invalid_reason: null, grade_history: [],
+  } as Attempt;
+  assert.deepEqual(report(attempt).initialReviewNumbers, [1, 2]);
+  assert.deepEqual(report(attempt).remedialNumbers, [1, 2]);
+  attempt.events.push({ kind: "remedial-begin", at: "2026-12-17T00:21:00Z" });
+  attempt.events.push({ kind: "remedial-answer", at: "2026-12-17T00:22:00Z", number: 1, value: "meaning-1", correct: true });
+  assert.deepEqual(report(attempt).remedialNumbers, [2]);
+  attempt.events.push({ kind: "remedial-answer", at: "2026-12-17T00:23:00Z", number: 2, value: "meaning-2", correct: true });
+  assert.equal(report(attempt).phase, "complete");
 });
 
 test("予定日の境界は日本時間を使う", () => {
