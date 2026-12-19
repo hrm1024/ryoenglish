@@ -913,7 +913,7 @@ export function Workspace() {
               <button disabled={busy} onClick={() => void perform(async () => {
                 const next = await mutate({ action: "remedial-next", id: attempt.id, expected_revision: attempt.revision }); show(next);
                 if (next.status === "final") await load();
-              })}>{attempt.reviewCanFinish ? "復習を完了する" : "次へ"}</button>
+              })}>次へ</button>
             </div>}
             {attempt.phase === "exam" && <>
               {(drafts[currentPosition] ?? item.answer).trim() && editingAnswer !== currentPosition && <button className="secondary" onClick={() => setEditingAnswer(currentPosition)}>回答を変更する</button>}
