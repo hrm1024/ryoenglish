@@ -26,7 +26,7 @@ const login = async (role) => {
 const quiz = (input, status) => request("/api/quiz", input, status);
 const data = Array.from({ length: 120 }, (_, index) => ({
   number: 101 + index, word: `fixture-${index + 1}`, page: 1, kana: "ふぃくすちゃー",
-  answers: [`meaning-${index + 1}`], aliases: [], example: `An example for fixture-${index + 1}.`, target: `fixture-${index + 1}`, explanation: "",
+  answers: [`meaning-${index + 1}`], aliases: [], example: `An example for fixture-${index + 1}.`, target: `fixture-${index + 1}`, example_translation: `訳-${index + 1}`, explanation: "",
 }));
 const dateTomorrow = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" })
   .format(new Date(Date.parse(`${date}T00:00:00+09:00`) + 86_400_000));
@@ -78,28 +78,77 @@ assert.equal((await request(`/api/quiz?id=${practice.id}`)).score, 100);
 const exam = await quiz({ action: "start", assignment, practice: false, device, camera: true });
 assert.equal(exam.total, 100);
 assert.ok(exam.examMode);
-assert.ok(exam.questions.every((question) => question.options.length === 6 && !question.expected && !question.number));
+assert.equal(exam.passPercent, 85);
+assert.equal(exam.sequentialFeedback, true);
+assert.equal(exam.questions[0].options.length, 6);
+assert.ok(exam.questions.every((question) => !question.expected && !question.number && !question.example_translation));
+assert.ok(exam.questions.slice(1).every((question) => !question.word && !question.options));
+const skip = await quiz({ action: "position", id: exam.id, device, position: 1 });
+assert.equal(skip.position, 0);
+assert.equal(skip.revision, exam.revision);
+await quiz({ action: "answer", id: exam.id, device, position: 1, value: "not-a-valid-option" }, 400);
+await quiz({ action: "submit", id: exam.id, device }, 409);
 await request(`/api/quiz?id=${practice.id}`, undefined, 409);
 await request(`/api/quiz?id=${exam.id}&device=${randomUUID()}`, undefined, 409);
 const slowCorrect = exam.questions[0];
 await quiz({ action: "time", id: exam.id, device, position: slowCorrect.index, elapsed_ms: 12000,
   segment_id: randomUUID(), captured_at: new Date().toISOString() });
-for (const question of exam.questions) {
-  const entry = data.find((sample) => sample.word === question.word);
-  const value = question.index < 80 ? entry.answers[0] : question.options.find((option) => option !== entry.answers[0]);
-  await quiz({ action: "answer", id: exam.id, device, position: question.index, value });
+async function answerSequential(initial, correctCount, verify = false) {
+  let current = initial;
+  for (let position = 0; position < initial.total; position++) {
+    const question = current.questions[position];
+    assert.equal(current.position, position);
+    assert.equal(question.options.length, 6);
+    assert.equal(question.expected, undefined);
+    assert.ok(!question.example_translation);
+    const entry = data.find((sample) => sample.word === question.word);
+    const value = position < correctCount ? entry.answers[0] : question.options.find((option) => option !== entry.answers[0]);
+    const answered = await quiz({ action: "answer", id: initial.id, device, position, value });
+    assert.equal(answered.questions[position].mark, position < correctCount ? "correct" : "wrong");
+    assert.equal(answered.questions[position].answer, value);
+    assert.deepEqual(answered.questions[position].expected, entry.answers);
+    assert.equal(answered.questions[position].example_translation, entry.example_translation);
+    assert.equal(answered.position, position);
+    if (verify && (position === 0 || position === 85)) {
+      const other = question.options.find((option) => option !== value);
+      const duplicate = await quiz({ action: "answer", id: initial.id, device, position, value: other });
+      assert.equal(duplicate.revision, answered.revision);
+      assert.equal(duplicate.questions[position].answer, value);
+      const reload = await request(`/api/quiz?id=${initial.id}&device=${device}`);
+      assert.equal(reload.position, position);
+      assert.equal(reload.questions[position].mark, answered.questions[position].mark);
+      const lateTime = await quiz({ action: "time", id: initial.id, device, position,
+        elapsed_ms: 12000, segment_id: randomUUID(), captured_at: new Date().toISOString() });
+      assert.equal(lateTime.revision, answered.revision);
+      if (position === 0) {
+        const jump = await quiz({ action: "position", id: initial.id, device, position: position + 2 });
+        assert.equal(jump.position, position);
+      }
+    }
+    if (position + 1 < initial.total) {
+      current = await quiz({ action: "position", id: initial.id, device, position: position + 1 });
+      if (verify && position === 0) {
+        const back = await quiz({ action: "position", id: initial.id, device, position });
+        assert.equal(back.position, position + 1);
+        assert.equal(back.revision, current.revision);
+        const duplicateNext = await quiz({ action: "position", id: initial.id, device, position: position + 1 });
+        assert.equal(duplicateNext.revision, current.revision);
+      }
+    }
+  }
+  return quiz({ action: "submit", id: initial.id, device });
 }
-const passed = await quiz({ action: "submit", id: exam.id, device });
+const passed = await answerSequential(exam, 85, true);
 assert.equal(passed.status, "active");
 assert.equal(passed.phase, "remedial-ready");
-assert.equal(passed.score, 80);
+assert.equal(passed.score, 85);
 assert.equal(passed.passed, true);
 assert.equal(passed.pending, 0);
 assert.equal(passed.correct + passed.wrong, 100);
 assert.equal(passed.answeredCount, 100);
 assert.equal(new Set(passed.questions.map((question) => question.number)).size, 100);
 assert.equal(passed.concernCount, 1);
-assert.equal(passed.reviewCount, 21);
+assert.equal(passed.reviewCount, 16);
 assert.equal(passed.questions.find((question) => question.word === slowCorrect.word).classification, "concern");
 assert.equal(passed.questions.find((question) => question.word === slowCorrect.word).answerTimeMs, 12000);
 const scoreBeforeReview = passed.score;
@@ -117,11 +166,13 @@ assert.equal(abandonAfterSubmit.status, "active");
 assert.equal(abandonAfterSubmit.score, scoreBeforeReview);
 assert.equal(abandonAfterSubmit.revision, passed.revision);
 let review = await quiz({ action: "remedial-begin", id: exam.id, device });
+const lateWhileReviewing = await quiz({ action: "answer", id: exam.id, device, position: 0, value: slowCorrect.options[0] });
+assert.equal(lateWhileReviewing.revision, review.revision);
 assert.equal(review.reviewMastered, 0, JSON.stringify({ mastered: review.reviewMastered, total: review.reviewTotal, current: review.reviewCurrentNumber }));
 let wrongOnce = false;
 while (review.status === "active") {
   const question = review.questions.find((item) => item.number === review.reviewCurrentNumber);
-  const position = exam.questions.findIndex((item) => item.word === question.word);
+  const position = question.index;
   const entry = data.find((sample) => sample.word === question.word);
   const value = !wrongOnce ? question.options.find((option) => option !== entry.answers[0]) : entry.answers[0];
   const answered = await quiz({ action: "answer", id: exam.id, device, position, review_number: question.number,
@@ -149,20 +200,16 @@ while (review.status === "active") {
   }
 }
 assert.equal(review.status, "final");
-assert.equal(review.score, 80);
+assert.equal(review.score, 85);
 assert.equal(review.passed, true);
 assert.equal(review.remedialNumbers.length, 0);
 
 const failedAttempt = await quiz({ action: "start", assignment, practice: false, device, camera: true });
 assert.equal(failedAttempt.attempt_number, 2);
-for (const question of failedAttempt.questions) {
-  const entry = data.find((sample) => sample.word === question.word);
-  await quiz({ action: "answer", id: failedAttempt.id, device, position: question.index, value: question.options.find((option) => option !== entry.answers[0]) });
-}
-const failed = await quiz({ action: "submit", id: failedAttempt.id, device });
+const failed = await answerSequential(failedAttempt, 84);
 assert.equal(failed.status, "final");
-assert.equal(failed.score, 0);
+assert.equal(failed.score, 84);
 assert.equal(failed.passed, false);
 const retry = await quiz({ action: "start", assignment, practice: false, device, camera: true });
 assert.equal(retry.attempt_number, 3);
-console.log("HTTP確認完了: 6択100問、ランダム選択肢、80%合格、誤答復習、再受験、4択練習");
+console.log("HTTP確認完了: 6択100問、ランダム選択肢、85%合格・即時採点・回答固定・順次出題、誤答復習、再受験、4択練習");
