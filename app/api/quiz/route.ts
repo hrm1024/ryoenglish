@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import {
-  CONFIDENCE_THRESHOLD_MS, exactMark, makeQuestions, parseRanges, report, secondsFor, settledExamMarks, todayJst,
+  CONFIDENCE_THRESHOLD_MS, EXAM_PASS_PERCENT, examPolicy, examAnswerLocked, sequentialAnswerPatch, sequentialNextAllowed, sequentialSubmitAllowed, exactMark, makeQuestions, parseRanges, report, secondsFor, settledExamMarks, todayJst,
   type Assignment, type Attempt, type Entry, type Mark,
 } from "../../../lib/quiz";
 import { collectExamStats, selectExamEntries, type HistoryAttempt } from "../../../lib/exam-history";
@@ -68,16 +68,21 @@ function detail(attempt: Attempt, admin: boolean) {
   const now = Date.now();
   const pause = attempt.paused_at ? Math.min(attempt.pause_remaining, Math.max(0, now - Date.parse(attempt.paused_at))) : 0;
   const cameraPaused = (attempt.pause_reason ?? "").split(",").includes("camera");
+  const sequentialLive = summary.sequentialFeedback && summary.phase === "exam" && active && !attempt.submitted_at;
   const questions = attempt.questions.map((question, index) => {
+    // Preserve indexes for resume, but never send unseen prompts/answers in the new exam.
+    if (sequentialLive && index !== attempt.position) return {
+      index, word: "", kana: "", example: "", target: "", answer: "", remedialAnswer: "",
+    };
     const marked = question.number in displayMarks;
     const last = lastRemedial.filter((event) => event.number === question.number).at(-1);
     const remedialLast = remedialState && question.number === currentReviewNumber && remedialState.waitingForNext ? last : undefined;
     const remedialFeedbackShown = remedialState ? !!remedialLast : remedial && !!last;
-    const revealed = !active || (attempt.practice && marked) || remedialReady || remedialFeedbackShown;
+    const revealed = !active || (attempt.practice && marked) || remedialReady || remedialFeedbackShown || (sequentialLive && marked && examAnswerLocked(attempt, index));
     return {
       index, page: question.page, word: question.word, kana: question.kana, ipa: question.ipa, part_of_speech: question.part_of_speech,
-      example: !attempt.practice ? question.example : "", example_translation: !attempt.practice ? question.example_translation : "", target: question.target,
-      example_translation_targets: question.example_translation_targets,
+      example: !attempt.practice ? question.example : "", example_translation: !attempt.practice && (!sequentialLive || revealed) ? question.example_translation : "", target: question.target,
+      example_translation_targets: !sequentialLive || revealed ? question.example_translation_targets : [],
       options: question.options, answer: admin && liveExam ? "" : attempt.answers[question.number] ?? "",
       remedialAnswer: remedialLast?.value ?? "", remedialMark: remedialLast ? remedialLast.correct ? "correct" : "wrong" : undefined,
       ...(attempt.status !== "active" || attempt.submitted_at ? { answerTimeMs: attempt.answer_times_ms?.[String(question.number)] ?? null } : {}),
@@ -173,7 +178,7 @@ async function finalizeExpired(viewer: Viewer) {
       if (mark === "partial") result.pending++;
       return result;
     }, { score: 0, pending: 0 });
-    const passed = tally.score >= Math.ceil(row.questions.length * 0.8);
+    const passed = tally.score * 100 >= row.questions.length * examPolicy(row).passPercent;
     const wrongCount = row.questions.length - tally.score;
     const confidenceThreshold = row.events.find((event) => event.kind === "six-choice-exam")?.threshold_ms ?? CONFIDENCE_THRESHOLD_MS;
     const hasConcern = examMode && row.questions.some((question) => row.answers[String(question.number)] === question.answers[0]
@@ -247,7 +252,7 @@ async function start(viewer: Viewer, input: Extract<Action, { action: "start" }>
     device: input.practice ? null : input.device,
     events: input.practice ? [] : [
       { kind: "camera-ready", at: new Date().toISOString() },
-      { kind: "six-choice-exam", at: new Date().toISOString(), range: [...assignment.numbers], threshold_ms: CONFIDENCE_THRESHOLD_MS },
+      { kind: "six-choice-exam", at: new Date().toISOString(), range: [...assignment.numbers], threshold_ms: CONFIDENCE_THRESHOLD_MS, pass_percent: EXAM_PASS_PERCENT, sequential_feedback: true },
     ],
   }).select().single();
   if (createError?.code === "23505") throw new RequestError("すでに開始された受験があります。ホームを更新してください。", 409);
@@ -335,6 +340,10 @@ export async function POST(request: NextRequest) {
         || !attempt.events.some((event) => event.kind === "six-choice-exam")) {
         throw new RequestError("This attempt cannot record answer time", 409);
       }
+      if (examPolicy(attempt).sequentialFeedback && (input.position !== attempt.position || examAnswerLocked(attempt, input.position))) {
+        // A delayed timer upload must not extend response time after the answer is locked.
+        return json(detail(attempt, false));
+      }
       const { data, error } = await viewer.db.rpc("record_attempt_time_segment", {
         p_id: attempt.id, p_learner: viewer.id, p_device: input.device, p_revision: attempt.revision,
         p_segment_id: input.segment_id, p_number: question.number, p_elapsed_ms: input.elapsed_ms,
@@ -400,7 +409,9 @@ export async function POST(request: NextRequest) {
     if (!attempt.practice && attempt.device !== input.device && input.action !== "abandon") {
       throw new RequestError("開始したPCのタブで受験を続けてください。", 409);
     }
-    if (attempt.status !== "active") return json(detail(attempt, false));
+    const sequential = examPolicy(attempt).sequentialFeedback;
+    if (attempt.status !== "active") return json(sequential && attempt.submitted_at
+      ? await resultDetail(viewer, attempt, false) : detail(attempt, false));
 
     if (input.action === "abandon") {
       if (attempt.practice) throw new RequestError("単語トレーニングは中止できません。", 409);
@@ -467,9 +478,10 @@ export async function POST(request: NextRequest) {
       const examMode = attempt.events.some((event) => event.kind === "six-choice-exam");
       if (examMode) {
         if (attempt.submitted_at) return json(await resultDetail(viewer, attempt, false));
+        if (sequential && !sequentialSubmitAllowed(attempt)) throw new RequestError("最後の問題まで回答してから提出してください。", 409);
         const marks = settledExamMarks(attempt);
         const score = Object.values(marks).filter((mark) => mark === "correct").length;
-        const passed = score >= Math.ceil(attempt.questions.length * 0.8);
+        const passed = score * 100 >= attempt.questions.length * examPolicy(attempt).passPercent;
         const threshold = attempt.events.find((event) => event.kind === "six-choice-exam")?.threshold_ms ?? CONFIDENCE_THRESHOLD_MS;
         const reviewNumbers = attempt.questions.filter((question) => marks[String(question.number)] === "wrong"
           || (marks[String(question.number)] === "correct"
@@ -479,7 +491,7 @@ export async function POST(request: NextRequest) {
           marks, submitted_at: at, deadline: null,
           status: passed && reviewNumbers.length > 0 ? "active" : "final",
           events: [...attempt.events, ...(passed && reviewNumbers.length > 0 ? [{ kind: "remedial-start", at }] : [])],
-        });
+        }, sequential);
         return json(await resultDetail(viewer, finalized, false));
       }
       const marks = Object.fromEntries(attempt.questions.flatMap((question) => {
@@ -494,6 +506,7 @@ export async function POST(request: NextRequest) {
     const reviewMode = report(attempt).phase === "remedial"
       && attempt.events.some((event) => event.kind === "six-choice-exam");
     if (reviewMode && input.action === "answer") {
+      if (sequential && input.review_number === undefined) return json(detail(attempt, false));
       if (input.expected_revision !== undefined && input.expected_revision !== attempt.revision) {
         return json(detail(attempt, false));
       }
@@ -526,11 +539,20 @@ export async function POST(request: NextRequest) {
     if (!question) throw new RequestError("対象の問題がありません。");
     if (input.action === "position") {
       if (report(attempt).phase === "remedial") throw new RequestError("誤答復習では表示中の問題に回答してください。", 409);
+      if (sequential) {
+        if (attempt.submitted_at) return json(await resultDetail(viewer, attempt, false));
+        if (!sequentialNextAllowed(attempt, input.position)) return json(detail(attempt, false));
+      }
       return json(detail(await update(viewer, attempt, { position: input.position }, true), false));
     }
     const sixChoice = attempt.events.some((event) => event.kind === "six-choice-exam");
-    if (sixChoice && attempt.submitted_at) return json(detail(attempt, false));
+    if (sixChoice && attempt.submitted_at) return json(sequential ? await resultDetail(viewer, attempt, false) : detail(attempt, false));
     if (sixChoice && !question.options?.includes(input.value)) throw new RequestError("問題に表示された選択肢から選んでください。", 400);
+    if (sequential && sixChoice) {
+      const patch = sequentialAnswerPatch(attempt, input.position, input.value);
+      if (!patch) return json(detail(attempt, false));
+      return json(detail(await update(viewer, attempt, patch, true), false));
+    }
     if (attempt.practice && (question.number in attempt.answers || !question.options?.includes(input.value))) {
       throw new RequestError("回答済み、または無効な選択肢です。", 409);
     }

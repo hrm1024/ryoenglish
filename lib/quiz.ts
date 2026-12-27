@@ -9,11 +9,13 @@ export type Entry = {
 export type Question = Entry & { options?: string[]; planned_round?: number; planned_rounds?: number };
 export type Assignment = { id: string; date: string; numbers: number[]; withdrawn: boolean };
 export const CONFIDENCE_THRESHOLD_MS = 12_000;
+export const EXAM_PASS_PERCENT = 85;
+export const LEGACY_PASS_PERCENT = 80;
 export type Attempt = {
   id: string; learner: string; assignment: string; practice: boolean; attempt_number: number;
   status: "active" | "review" | "final" | "invalid"; questions: Question[];
   answers: Record<string, string>; marks: Record<string, Mark>; revision: number;
-  events: { kind: string; at: string; number?: number; value?: string; correct?: boolean; range?: number[]; threshold_ms?: number }[]; deadline: string | null; started_at: string;
+  events: { kind: string; at: string; number?: number; value?: string; correct?: boolean; range?: number[]; threshold_ms?: number; pass_percent?: number; sequential_feedback?: boolean }[]; deadline: string | null; started_at: string;
   submitted_at: string | null; position: number; device: string | null; paused_at: string | null;
   answer_times_ms: Record<string, number>; remedial_state: RemedialState | null;
   pause_remaining: number; pause_reason: string | null; invalid_reason: string | null;
@@ -87,14 +89,46 @@ export function makeQuestions(entries: Entry[], pool: Entry[], practice: boolean
 export const secondsFor = (_count: number) => 20 * 60;
 export const minutesFor = (_count: number) => 20;
 
-export function tally(questions: Question[], marks: Record<string, Mark>) {
+/** Keep the rules attached to the attempt, not today's rules, when reading old results. */
+export function examPolicy(attempt: Pick<Attempt, "practice" | "events">) {
+  const event = !attempt.practice ? attempt.events.find((item) => item.kind === "six-choice-exam") : undefined;
+  return {
+    sequentialFeedback: event?.sequential_feedback === true,
+    passPercent: event?.pass_percent === EXAM_PASS_PERCENT ? EXAM_PASS_PERCENT : LEGACY_PASS_PERCENT,
+  };
+}
+
+export function examAnswerLocked(attempt: Pick<Attempt, "questions" | "answers">, position: number) {
+  const question = attempt.questions[position];
+  return !!question && Object.hasOwn(attempt.answers, String(question.number));
+}
+
+export function sequentialAnswerPatch(attempt: Attempt, position: number, value: string) {
+  const question = attempt.questions[position];
+  if (attempt.status !== "active" || attempt.submitted_at || !question || position !== attempt.position
+    || examAnswerLocked(attempt, position) || !question.options?.includes(value)) return null;
+  const mark: Mark = value === question.answers[0] ? "correct" : "wrong";
+  return { answers: { ...attempt.answers, [question.number]: value }, marks: { ...attempt.marks, [question.number]: mark } };
+}
+
+export function sequentialNextAllowed(attempt: Attempt, next: number) {
+  return attempt.status === "active" && !attempt.submitted_at && next === attempt.position + 1
+    && next < attempt.questions.length && examAnswerLocked(attempt, attempt.position);
+}
+
+export function sequentialSubmitAllowed(attempt: Attempt) {
+  return attempt.position === attempt.questions.length - 1
+    && attempt.questions.every((_, position) => examAnswerLocked(attempt, position));
+}
+
+export function tally(questions: Question[], marks: Record<string, Mark>, passPercent = LEGACY_PASS_PERCENT) {
   const pending = questions.filter(({ number }) => !marks[number]).length;
   const correct = questions.filter(({ number }) => marks[number] === "correct").length;
   const partial = questions.filter(({ number }) => marks[number] === "partial").length;
   const total = questions.length;
   return {
     total, pending, correct, partial, wrong: total - correct - partial - pending,
-    score: correct + partial, passed: pending === 0 && (correct + partial) * 100 >= total * 80,
+    score: correct + partial, passed: pending === 0 && (correct + partial) * 100 >= total * passPercent,
   };
 }
 
@@ -109,6 +143,7 @@ export function settledExamMarks(attempt: Attempt): Record<string, Mark> {
 export function report(attempt: Attempt) {
   const { id, assignment, practice, attempt_number, status, started_at, submitted_at, invalid_reason } = attempt;
   const examMode = !practice && attempt.events.some((event) => event.kind === "six-choice-exam");
+  const policy = examPolicy(attempt);
   const remediation = examMode && attempt.events.some((event) => event.kind === "remedial-start");
   const remedialStarted = attempt.events.some((event) => event.kind === "remedial-begin");
   const threshold = attempt.events.find((event) => event.kind === "six-choice-exam")?.threshold_ms ?? CONFIDENCE_THRESHOLD_MS;
@@ -126,13 +161,13 @@ export function report(attempt: Attempt) {
     : [];
   return {
     id, assignment, practice, attempt_number, status, started_at, submitted_at, invalid_reason,
-    examMode, phase: remediation ? remedialNumbers.length ? remedialStarted ? "remedial" : "remedial-ready"
+    examMode, ...policy, phase: remediation ? remedialNumbers.length ? remedialStarted ? "remedial" : "remedial-ready"
       : attempt.remedial_state?.waitingForNext ? "remedial" : "complete" : status === "active" ? "exam" : "complete",
     remedialNumbers, initialReviewNumbers,
     reviewTotal: remediation ? initialReviewNumbers.length : attempt.remedial_state?.initialNumbers.length ?? 0,
     reviewMastered: attempt.remedial_state?.masteredNumbers.length ?? 0,
     reviewCanFinish: remediation && remedialStarted && !!attempt.remedial_state?.waitingForNext && remedialNumbers.length === 0,
-    ...tally(attempt.questions, status === "active" && !practice && !submitted_at ? {} : finalMarks),
+    ...tally(attempt.questions, status === "active" && !practice && !submitted_at ? {} : finalMarks, policy.passPercent),
   };
 }
 

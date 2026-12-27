@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { todayJst, type Assignment, type Mark, type Role } from "../lib/quiz";
+import { EXAM_PASS_PERCENT, LEGACY_PASS_PERCENT, todayJst, type Assignment, type Mark, type Role } from "../lib/quiz";
 import type { StudyMode } from "../lib/study";
 import { StudyTrainer } from "./study-trainer";
 import { VocabDictionary } from "./vocab-dictionary";
@@ -12,6 +12,7 @@ type Summary = {
   status: "active" | "review" | "final" | "invalid"; score: number; total: number;
   pending: number; correct: number; partial: number; wrong: number; passed: boolean;
   invalid_reason: string | null; started_at: string; submitted_at?: string | null; examMode?: boolean; phase?: "exam" | "remedial-ready" | "remedial" | "complete"; remedialNumbers?: number[];
+  sequentialFeedback?: boolean; passPercent?: number;
   reviewTotal?: number; reviewMastered?: number; reviewCurrentNumber?: number; reviewRound?: number; reviewWaitingForNext?: boolean; reviewCanFinish?: boolean;
   initialReviewNumbers?: number[]; errorCount?: number; concernCount?: number; reviewCount?: number; confidenceThresholdMs?: number;
 };
@@ -199,7 +200,8 @@ export function Workspace() {
   const video = useRef<HTMLVideoElement | null>(null);
   const draftRef = useRef<Record<number, string>>({});
   const queue = useRef<Promise<unknown>>(Promise.resolve());
-  const activeTimingFlush = useRef<() => Promise<void>>(async () => {});
+  const activeTimingFlush = useRef<(freeze?: boolean) => Promise<void>>(async () => {});
+  const answerTimingFlush = useRef<Promise<void> | null>(null);
   const sessionRole = useRef<Role | null | undefined>(undefined);
   const sessionVersion = useRef(0);
   const sessionCheck = useRef(0);
@@ -235,6 +237,7 @@ export function Workspace() {
     if (current?.id === data.id && data.revision < current.revision) return;
     attemptRef.current = data;
     setAttempt(data);
+    if (data.sequentialFeedback && data.phase === "exam") setIndex(data.position);
     setReceived(performance.now());
     setClock(performance.now());
   }, []);
@@ -354,9 +357,11 @@ export function Workspace() {
     const version = sessionVersion.current;
     const fresh = await request<Detail>(`/api/quiz?id=${id}&device=${deviceId()}`);
     if (version !== sessionVersion.current) throw new ApiError("ログイン状態が変わりました。", 409);
+    const previous = attemptRef.current;
     show(fresh);
-    if (fresh.status !== "active") {
+    if (fresh.status !== "active" || (fresh.sequentialFeedback && fresh.submitted_at && previous?.phase === "exam")) {
       stopCamera();
+      if (fresh.sequentialFeedback) sessionStorage.removeItem("ryo-active");
       saveDrafts(id, {});
       draftRef.current = {};
       setDrafts({});
@@ -368,6 +373,11 @@ export function Workspace() {
   const save = useCallback(async (id: string, position: number) => {
     const value = draftRef.current[position];
     if (value === undefined) return;
+    const current = attemptRef.current;
+    if (current?.id === id && current.sequentialFeedback) {
+      await answerTimingFlush.current;
+      await flushPendingTime(id);
+    }
     const stored = await mutate({ action: "answer", id, position, value });
     if (draftRef.current[position] === value) {
       const next = { ...draftRef.current };
@@ -377,7 +387,12 @@ export function Workspace() {
       saveDrafts(id, next);
     }
     show(stored);
-  }, [mutate, show]);
+    if (stored.sequentialFeedback && stored.submitted_at) {
+      stopCamera();
+      sessionStorage.removeItem("ryo-active");
+      await load();
+    }
+  }, [flushPendingTime, load, mutate, show, stopCamera]);
 
   useEffect(() => {
     if (!running || !activeId || !cameraOn || attempt?.paused || drafts[index] === undefined) return;
@@ -474,7 +489,7 @@ export function Workspace() {
   async function open(id: string) {
     await perform(async () => {
       const data = await refresh(id);
-      const unsent = readDrafts(id);
+      const unsent = data.submitted_at && data.sequentialFeedback ? {} : readDrafts(id);
       setEditingAnswer(null);
       draftRef.current = unsent;
       setDrafts(unsent);
@@ -521,6 +536,22 @@ export function Workspace() {
 
   async function chooseExamAnswer(value: string) {
     if (!attempt) return;
+    if (attempt.sequentialFeedback) {
+      const current = attemptRef.current;
+      if (!current || current.id !== attempt.id || current.position !== index || current.phase !== "exam"
+        || current.questions[index]?.answer || draftRef.current[index] !== undefined) return;
+      // Freeze the question clock at selection, before awaiting network I/O.
+      const timing = activeTimingFlush.current(true);
+      answerTimingFlush.current = timing;
+      changeAnswer(attempt.id, index, value);
+      try {
+        await timing;
+        if (navigator.onLine) await save(attempt.id, index);
+      } finally {
+        if (answerTimingFlush.current === timing) answerTimingFlush.current = null;
+      }
+      return;
+    }
     await activeTimingFlush.current();
     changeAnswer(attempt.id, index, value);
     setEditingAnswer(null);
@@ -528,6 +559,20 @@ export function Workspace() {
 
   async function navigate(next: number) {
     if (!attempt || !attempt.questions[next]) return;
+    if (attempt.sequentialFeedback && attempt.phase === "exam") {
+      if (next !== attempt.position + 1 || !attempt.questions[attempt.position]?.mark) return;
+      await perform(async () => {
+        if (!navigator.onLine) throw new Error("通信が復旧してから次へ進んでください。");
+        const data = await mutate({ action: "position", id: attempt.id, position: next });
+        show(data);
+        if (data.submitted_at) {
+          stopCamera();
+          sessionStorage.removeItem("ryo-active");
+          await load();
+        }
+      });
+      return;
+    }
     await activeTimingFlush.current();
     setEditingAnswer(null);
     if (!navigator.onLine) { setIndex(next); return; }
@@ -655,7 +700,7 @@ export function Workspace() {
   const activeQuestion = attempt?.questions[index];
   const activeAnswer = (drafts[index] ?? activeQuestion?.answer ?? "").trim();
   const timingEnabled = !!activeQuestion && running && attempt?.phase === "exam" && cameraOn && !attempt.paused
-    && seconds > 0 && pageVisible && (!activeAnswer || editingAnswer === index);
+    && seconds > 0 && pageVisible && (!activeAnswer || (!attempt.sequentialFeedback && editingAnswer === index));
 
   useEffect(() => {
     if (!activeId || !timingEnabled) {
@@ -667,7 +712,9 @@ export function Workspace() {
     let lastTick = 0;
     let accumulated = readTimingBuffer(id, position);
     let capturedAt = readTimingData(id).captured_at ?? new Date().toISOString();
-    let flushing = false;
+    let flushing: Promise<void> | null = null;
+    let frozen = false;
+    let frozenFlush: Promise<void> | null = null;
     const startClock = () => { lastTick = performance.now(); };
     const saveAccumulated = async (flushAll: boolean) => {
       if (flushing || accumulated < (flushAll ? 1 : 1000)) return;
@@ -675,22 +722,35 @@ export function Workspace() {
       accumulated -= duration;
       commitTimeChunk(id, { id: crypto.randomUUID(), position, elapsed_ms: duration, captured_at: capturedAt }, accumulated);
       if (!navigator.onLine) return;
-      flushing = true;
-      try { await flushPendingTime(id); }
-      catch { /* Keep the idempotent segment in local storage until reconnection. */ }
-      finally { flushing = false; }
+      const request = flushPendingTime(id).catch(() => { /* Keep the idempotent segment until reconnection. */ });
+      flushing = request;
+      try { await request; }
+      finally { if (flushing === request) flushing = null; }
     };
-    const flushNow = async () => {
+    const flushNow = (freeze = false) => {
+      if (frozenFlush) return frozenFlush;
       const now = performance.now();
-      if (!document.hidden) accumulated += Math.min(1000, Math.max(0, now - lastTick));
+      if (lastTick && !document.hidden) accumulated += Math.min(1000, Math.max(0, now - lastTick));
       lastTick = now;
       capturedAt = new Date().toISOString();
-      await saveAccumulated(true);
-      writeTimingBuffer(id, position, accumulated, capturedAt);
-      if (navigator.onLine) await flushPendingTime(id).catch(() => {});
+      if (freeze) {
+        frozen = true;
+        clearInterval(timer);
+        clearTimeout(startTimer);
+      }
+      const flush = async () => {
+        if (flushing) await flushing;
+        await saveAccumulated(true);
+        writeTimingBuffer(id, position, accumulated, capturedAt);
+        if (navigator.onLine) await flushPendingTime(id).catch(() => {});
+      };
+      const promise = flush();
+      if (freeze) frozenFlush = promise;
+      return promise;
     };
     activeTimingFlush.current = flushNow;
     const timer = setInterval(() => {
+      if (frozen) return;
       const now = performance.now();
       if (lastTick === 0) { lastTick = now; return; }
       if (!document.hidden) accumulated += Math.min(1000, Math.max(0, now - lastTick));
@@ -703,7 +763,7 @@ export function Workspace() {
     return () => {
       clearInterval(timer);
       clearTimeout(startTimer);
-      void flushNow();
+      void flushNow(true);
       activeTimingFlush.current = async () => {};
     };
   }, [activeId, flushPendingTime, index, timingEnabled]);
@@ -788,8 +848,8 @@ export function Workspace() {
       {confirm && <section className="card consent">
         <h2>テストの開始確認</h2>
         {confirm.numbers.length < 100 && <p className="alert">この試験範囲は100語未満のため、テストを開始できません。管理者に範囲の確認を依頼してください。</p>}
-        <p>{describe(confirm.numbers)}の範囲から100問をランダムに出題します。各問題には見出し単語・発音ボタン・英語の例文が表示され、日本語の意味を6つの選択肢から選ぶ形式です。全100問を解き終えて提出すると採点します（制限時間20分）。</p>
-        <p>80点以上で合格です。合格後は間違えた問題だけを正解するまで復習し、完了するとテスト終了です。80点未満の場合は不合格となり、再受験となります。</p>
+        <p>{describe(confirm.numbers)}の範囲から100問をランダムに出題します。各問題には見出し単語・発音ボタン・英語の例文が表示され、日本語の意味を6つの選択肢から選ぶ形式です。回答を選ぶと正誤と正しい意味・例文の和訳が表示されます。「次へ」で1問ずつ進みます。回答の変更・スキップ・前の問題への移動はできません（制限時間20分）。</p>
+        <p>{EXAM_PASS_PERCENT}点以上で合格です。合格後は誤答単語と不安単語を正解するまで復習します。{EXAM_PASS_PERCENT}点未満の場合は不合格となり、再受験となります。</p>
         <p>受検中の状況を確認するため、テスト中はカメラを起動します。テスト画面から離れた場合や全画面表示を解除した場合も、受検状況の記録として履歴に残ります。カメラはテスト終了後に停止します。</p>
         <p>テストは時間内に全問回答して提出してください。時間切れの場合は未回答を不正解として採点します。</p>
         <div className="row"><button disabled={busy || confirm.numbers.length < 100} onClick={() => void begin(confirm, false)}>同意してカメラを起動</button>
@@ -896,8 +956,9 @@ export function Workspace() {
             <div className="options">{item.options?.map((option) => {
               const selected = attempt.phase === "remedial" ? item.remedialAnswer === option : (drafts[currentPosition] ?? item.answer) === option;
               const answered = !!(drafts[currentPosition] ?? item.answer).trim();
-              return <button key={option} className={attempt.phase === "remedial" && item.remedialMark ? item.remedialMark === "correct" && selected ? "good" : item.remedialMark === "wrong" && selected ? "bad" : "secondary" : selected ? "answered" : "secondary"}
-                disabled={busy || (attempt.phase === "remedial" && !!item.remedialMark) || (attempt.phase === "exam" && answered && editingAnswer !== currentPosition)}
+              const sequentialMark = attempt.phase === "exam" && attempt.sequentialFeedback ? item.mark : undefined;
+              return <button key={option} className={sequentialMark ? option === item.expected?.[0] ? "good" : selected && sequentialMark === "wrong" ? "bad" : "secondary" : attempt.phase === "remedial" && item.remedialMark ? item.remedialMark === "correct" && selected ? "good" : item.remedialMark === "wrong" && selected ? "bad" : "secondary" : selected ? "answered" : "secondary"}
+                disabled={busy || (attempt.phase === "remedial" && !!item.remedialMark) || (attempt.phase === "exam" && answered && (attempt.sequentialFeedback || editingAnswer !== currentPosition))}
                 onClick={() => attempt.phase === "remedial"
                   ? void perform(async () => { const next = await mutate({ action: "answer", id: attempt.id, position: currentPosition, review_number: item.number, expected_revision: attempt.revision, value: option }); show(next); if (next.status === "final") await load(); })
                   : void perform(() => chooseExamAnswer(option))}>{option}</button>;
@@ -915,7 +976,19 @@ export function Workspace() {
                 if (next.status === "final") await load();
               })}>{attempt.reviewCanFinish ? "復習を完了する" : "次へ"}</button>
             </div>}
-            {attempt.phase === "exam" && <>
+            {attempt.phase === "exam" && attempt.sequentialFeedback && <>
+              {item.mark && <div className={`study-feedback ${item.mark === "correct" ? "good" : "bad"}`} role="status">
+                <strong>{markLabels[item.mark]}</strong>
+                <p>正しい意味：{item.expected?.join("、") || "意味の登録なし"}</p>
+                {item.example_translation && <p>例文の日本語訳：{emphasizeTargets(item.example_translation, item.example_translation_targets)}</p>}
+                <button disabled={busy} onClick={() => void (index + 1 === attempt.total ? submit() : navigate(index + 1))}>次へ</button>
+              </div>}
+              {!item.mark && drafts[currentPosition] !== undefined && <div className="notice" role="status">
+                <p>回答を確定しています。通信が復旧するまで回答は変更できません。</p>
+                <button disabled={busy || !networkOnline} onClick={() => void perform(() => save(attempt.id, currentPosition))}>回答を再送する</button>
+              </div>}
+            </>}
+            {attempt.phase === "exam" && !attempt.sequentialFeedback && <>
               {(drafts[currentPosition] ?? item.answer).trim() && editingAnswer !== currentPosition && <button className="secondary" onClick={() => setEditingAnswer(currentPosition)}>回答を変更する</button>}
               <div className="row buttons"><button className="secondary" disabled={busy || index === 0} onClick={() => void navigate(index - 1)}>前へ</button>
                 <button className="secondary" disabled={busy || index + 1 >= attempt.total} onClick={() => void navigate(index + 1)}>次へ</button></div>
@@ -953,7 +1026,7 @@ export function Workspace() {
         {attempt.examMode && <div className="exam-result-meta">
           <p>受験日時：{formatJstDateTime(attempt.started_at)}</p>
           <p>テスト範囲：{attemptRange?.length ? describe(attemptRange) : "範囲情報を取得できません"}</p>
-          <p>合格基準：80点以上</p>
+          <p>合格基準：{attempt.passPercent ?? LEGACY_PASS_PERCENT}点以上</p>
         </div>}
         {attempt.examMode && role === "learner" && <p className="exam-result-counts">誤答 {attempt.errorCount ?? 0}語 · 不安単語 {attempt.concernCount ?? 0}語 · 復習対象 {attempt.reviewCount ?? 0}語</p>}
         {attempt.status === "review" && !attempt.examMode ? <div className="pending-result" role="status">

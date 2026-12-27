@@ -115,3 +115,32 @@ test("実DBスキーマでRLS、締切、停止枠、競合時の保存を確認
     assert.equal(boundary[0].events.at(-1)?.kind, "remedial-start");
   } finally { await db.close(); }
 });
+
+test("新規85点基準は時間切れでも一致し、旧80点基準を維持する", async () => {
+  const db = new PGlite();
+  try {
+    const learner = "00000000-0000-4000-8000-000000000001";
+    const assignment = "00000000-0000-4000-8000-000000000002";
+    await db.exec("create role anon; create role authenticated; create role service_role bypassrls; create schema auth; create table auth.users(id uuid primary key)");
+    await db.exec(await readFile("db/schema.sql", "utf8"));
+    await db.exec(await readFile("db/exam-pass-policy.sql", "utf8"));
+    await db.exec(await readFile("db/exam-pass-policy.sql", "utf8"));
+    await db.query("insert into auth.users values ($1)", [learner]);
+    await db.query("insert into public.app_users values ($1, 'learner')", [learner]);
+    await db.query("insert into public.assignments (id,date,numbers) values ($1,'2026-12-27',array[1,2,3])", [assignment]);
+    const questions = Array.from({ length: 100 }, (_, i) => ({ number: i + 1, answers: [`right-${i+1}`] }));
+    for (const [i, score, modern, expected] of [[1, 84, true, "final"], [2, 85, true, "active"], [3, 80, false, "active"]] as const) {
+      const id = `00000000-0000-4000-8000-${String(i+10).padStart(12,"0")}`;
+      const answers = Object.fromEntries(questions.map((q, j) => [q.number, j < score ? q.answers[0] : "wrong"]));
+      const events = [{ kind: "six-choice-exam", threshold_ms: 12000, ...(modern ? { pass_percent: 85, sequential_feedback: true } : {}) }];
+      await db.query("insert into public.attempts (id,learner,assignment,practice,attempt_number,status,questions,answers,events,deadline) values ($1,$2,$3,false,$4,'active',$5::jsonb,$6::jsonb,$7::jsonb,now()-interval '1 minute')", [id, learner, assignment, i, JSON.stringify(questions), JSON.stringify(answers), JSON.stringify(events)]);
+      await db.exec("select public.finalize_expired_exams()");
+      const [row] = (await db.query("select status, marks, events, deadline from public.attempts where id=$1",[id])).rows as { status: string; marks: Record<string,string>; events: {kind:string}[]; deadline: string | null }[];
+      assert.equal(row.status, expected);
+      assert.equal(row.deadline, null);
+      assert.equal(Object.values(row.marks).filter(m => m === "correct").length, score);
+      assert.equal(row.events.some(e => e.kind === "remedial-start"), expected === "active");
+      await db.query("update public.attempts set status='final' where id=$1",[id]);
+    }
+  } finally { await db.close(); }
+});

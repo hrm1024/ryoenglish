@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { exactMark, makeQuestions, minutesFor, parseRanges, report, settledExamMarks, tally, todayJst, type Attempt, type Entry, type Mark } from "../lib/quiz";
+import { examPolicy, sequentialAnswerPatch, sequentialNextAllowed, sequentialSubmitAllowed, exactMark, makeQuestions, minutesFor, parseRanges, report, settledExamMarks, tally, todayJst, type Attempt, type Entry, type Mark } from "../lib/quiz";
 import { collectWeakNumbers, collectWeakWordHistory, type PaperWeakEvent, type WeakAttempt } from "../lib/weak-words";
 
 const word = (number: number, answers: string[], aliases: string[] = []): Entry => ({
@@ -189,4 +189,64 @@ test("苦手語集計は送信回答を基準にし、古いmarksとの不一致
     marks: { 701: "wrong", 702: "correct" },
   }];
   assert.deepEqual(collectWeakNumbers(attempts, []), [702]);
+});
+
+
+function sequentialFixture(count = 100): Attempt {
+  const questions = Array.from({ length: count }, (_, i) => ({
+    ...word(i + 1, [`meaning-${i + 1}`]), options: [`meaning-${i + 1}`, "other"],
+  }));
+  return {
+    id: "new-exam", learner: "learner", assignment: "assignment", practice: false, attempt_number: 1,
+    status: "active", questions, answers: {}, marks: {}, revision: 0, position: 0,
+    events: [{ kind: "six-choice-exam", at: "2026-12-27T00:00:00Z", pass_percent: 85, sequential_feedback: true }],
+    deadline: "2026-12-27T00:20:00Z", started_at: "2026-12-27T00:00:00Z",
+    submitted_at: null, device: "device", paused_at: null, answer_times_ms: {},
+    remedial_state: null, pause_remaining: 0, pause_reason: null, invalid_reason: null, grade_history: [],
+  };
+}
+
+test("新規6択だけ85点基準、過去の80〜84点の合格は維持", () => {
+  const attempt = sequentialFixture();
+  for (const score of [80, 84, 85, 100]) {
+    attempt.answers = Object.fromEntries(attempt.questions.map((q, i) => [q.number, i < score ? q.answers[0] : "other"]));
+    attempt.submitted_at = "2026-12-27T00:15:00Z";
+    attempt.status = "final";
+    assert.equal(report(attempt).score, score);
+    assert.equal(report(attempt).passPercent, 85);
+    assert.equal(report(attempt).passed, score >= 85);
+    const legacy = { ...attempt, events: [{ kind: "six-choice-exam", at: "2026-12-20T00:00:00Z" }] };
+    assert.deepEqual(examPolicy(legacy), { sequentialFeedback: false, passPercent: 80 });
+    assert.equal(report(legacy).passed, true);
+    assert.equal(report(legacy).score, score);
+  }
+});
+
+test("新規6択は初回回答を即時採点・固定し、回答済みの次の1問へだけ進める", () => {
+  const a = sequentialFixture(2);
+  assert.equal(sequentialAnswerPatch(a, 1, "meaning-2"), null);
+  assert.equal(sequentialAnswerPatch(a, 0, "not-an-option"), null);
+  assert.equal(sequentialNextAllowed(a, 1), false);
+  assert.equal(sequentialSubmitAllowed(a), false);
+  const first = sequentialAnswerPatch(a, 0, "other");
+  assert.ok(first);
+  Object.assign(a, first);
+  assert.equal(a.marks[1], "wrong");
+  assert.equal(sequentialAnswerPatch(a, 0, "meaning-1"), null);
+  assert.equal(sequentialAnswerPatch(a, 0, "other"), null);
+  assert.equal(sequentialNextAllowed(a, 0), false);
+  assert.equal(sequentialNextAllowed(a, 2), false);
+  assert.equal(sequentialNextAllowed(a, 1), true);
+  assert.equal(sequentialAnswerPatch(a, 1, "meaning-2"), null);
+  a.position = 1;
+  assert.equal(sequentialNextAllowed(a, 1), false);
+  assert.equal(sequentialNextAllowed(a, 0), false);
+  const last = sequentialAnswerPatch(a, 1, "meaning-2");
+  assert.ok(last);
+  Object.assign(a, last);
+  assert.equal(a.marks[2], "correct");
+  assert.equal(sequentialSubmitAllowed(a), true);
+  assert.deepEqual(settledExamMarks(a), { 1: "wrong", 2: "correct" });
+  a.submitted_at = "2026-12-27T00:10:00Z";
+  assert.equal(sequentialAnswerPatch(a, 1, "other"), null);
 });

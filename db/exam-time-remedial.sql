@@ -100,7 +100,8 @@ returns void language sql set search_path = '' as $$
       case when (
         select count(*) filter (where a.answers->>(q->>'number') = q->'answers'->>0)
         from jsonb_array_elements(a.questions) as q
-      ) >= ceil(jsonb_array_length(a.questions) * 0.8)
+      ) >= ceil(jsonb_array_length(a.questions) * case
+        when a.events @> '[{"kind":"six-choice-exam","pass_percent":85}]'::jsonb then 0.85 else 0.8 end)
       then case when exists (
         select from jsonb_array_elements(a.questions) as q
         where a.answers->>(q->>'number') is distinct from q->'answers'->>0
@@ -125,7 +126,8 @@ returns void language sql set search_path = '' as $$
       where coalesce(nullif(a.answers->>(q->>'number'),''),'') = ''
     ), '{}'::jsonb) end,
     events = case when a.events @> '[{"kind":"six-choice-exam"}]'::jsonb
-      and (select count(*) filter (where a.answers->>(q->>'number') = q->'answers'->>0) from jsonb_array_elements(a.questions) as q) >= ceil(jsonb_array_length(a.questions) * 0.8)
+      and (select count(*) filter (where a.answers->>(q->>'number') = q->'answers'->>0) from jsonb_array_elements(a.questions) as q) >= ceil(jsonb_array_length(a.questions) * case
+        when a.events @> '[{"kind":"six-choice-exam","pass_percent":85}]'::jsonb then 0.85 else 0.8 end)
       and exists (select from jsonb_array_elements(a.questions) as q
         where a.answers->>(q->>'number') is distinct from q->'answers'->>0
           or (a.answers->>(q->>'number') = q->'answers'->>0
